@@ -137,7 +137,7 @@ The frame chain is the frame engine: one START block, up to six header blocks an
 \item \textbf{crc\_unit} holds one CRC register of 1 to 16 bits, kept top aligned in 16 bits so every width uses the same shifter. It takes up to 8 bits per clock in wire order: single received bits as they are sampled (after unstuffing), the START value when it matches, and each written entry as it enters the frame buffer. The chain registers what it feeds, so the register takes the bits one clock after they are sampled or written. It is reloaded with its initial value whenever no frame is running. Its \sig{good} output compares the register with the residue; its \sig{crc\_out} output is the register, inverted if asked.
 \item \textbf{Tail} runs after MAIN ends, before the frame completes, when the CRC or the reply is configured. Each step waits until the CRC register has taken every earlier bit, so the tail starts one clock after MAIN's last bit. It has up to six steps, each done once: the CRC result entry (read frames with check on), two CRC entries of up to 8 bits (write frames with append on), the reply gap, and two reply entries. The result goes into the frame buffer as a host entry; the CRC, gap and reply entries go straight to the codec once every earlier wire entry of the frame has been handed over, so they are never queued behind received data waiting for the return link. The reply is decided at the gap step, after the last received bit has reached the CRC. A rule with \sig{SRC} = 1, \sig{BLOCK} = 1 fires when the result entry is pushed.
 \item \textbf{Watchdog} ends a frame when no bit, host entry or sent entry is seen for a set number of clocks.
-\item \textbf{Frame buffer} holds 16 entries \texttt{\{wire, length, value\}}. Written values are released at once; captured values are released when MAIN starts and dropped on abort. At the end of every frame the chain adds a \emph{status entry} (length 15) with complete, abort, timeout, line error, overflow, underrun, branch-matched and branch-abort flags.
+\item \textbf{Frame buffer} holds 64 entries (16 before v0.7.3) \texttt{\{wire, length, value\}}. Written values are released at once; captured values are released when MAIN starts and dropped on abort. At the end of every frame the chain adds a \emph{status entry} (length 15) with complete, abort, timeout, line error, overflow, underrun, branch-matched and branch-abort flags.
 \end{itemize}
 
 Read blocks only take ticks once every bit written ahead of them has left the chip (\sig{line\_free}), so a frame can send a request and then read the reply. Write blocks wait when the buffer is almost full, so written bits are never lost; received entries that arrive with the buffer full are dropped and the frame's status has the overflow flag.
@@ -146,7 +146,7 @@ Read blocks only take ticks once every bit written ahead of them has left the ch
 
 \subsection{Host FIFO and entry dispatcher}
 
-The host FIFO holds 8 \texttt{\{length, value\}} entries loaded by \sig{DATA} and feeds a write MAIN. A \sig{DATA} arriving while it is full is dropped and reported as a link event.
+The host FIFO holds 32 \texttt{\{length, value\}} entries (8 before v0.7.3) loaded by \sig{DATA} and feeds a write MAIN. A \sig{DATA} arriving while it is full is dropped and reported as a link event.
 
 The entry dispatcher reads the frame buffer in order. Wire entries go to the codec's encoder; host entries and status entries go to the return path. After a cancel (branch abort, underrun, I\textsuperscript{2}C bus error) it discards the frame's remaining wire entries up to its status entry, and the chain's count of bits in flight is kept consistent. When a status entry reaches the head, every bit of that frame has already been handed to the encoder, so the dispatcher gives the encoder a \emph{frame mark} at that moment. The encoder uses it to send the I\textsuperscript{2}C STOP or the end of packet at exactly the right place.
 
@@ -412,7 +412,7 @@ Block & Cells \\
 Frame chain & 5,907 \\
 \quad of which CRC unit & 846 \\
 Line codec & 1,597 \\
-Host FIFO (8 entries) & 319 \\
+Host FIFO (8 entries; 32 from v0.7.3) & 319 \\
 One channel (chain, codec, host FIFO, dispatcher) & 8,707 \\
 Control unit & 961 \\
 UART receiver with auto-baud & 434 \\
@@ -424,6 +424,8 @@ Return path with UART transmitter & 324 \\
 \end{center}
 
 Flattened, as \sig{scripts/synth\_ihp.sh} does it, the design is 19,721 cells and 333,138\,$\mu$m$^2$, 36\,\% of the 6 $\times$ 4 tile area of v0.7.1, 27\,\% of the 8 $\times$ 4 area of v0.7.2, before the flow adds buffers and the clock tree.
+
+\paragraph{v0.7.3: deeper buffers.} v0.7.3 raises the frame buffer from 16 to 64 entries and the host FIFO from 8 to 32 per channel, using area the 8 $\times$ 4 die left free. With \sig{scripts/synth\_ihp.sh}'s flow at the slow corner the design grows from 18,174 to 24,557 cells and from 310,031 to 467,386\,$\mu$m$^2$; scaled by v0.7.2's ratio of routed to synthesised area, about 49\,\% of the core after place and route. Both buffers register their outputs, so the deeper read multiplexers sit between two flip-flops: with fanout buffered and no wires, the worst register-to-register path of the whole design moves from 8.47 to 8.89\,ns (an earlier run gave 8.18 to 8.29\,ns; ABC varies by about that much), and the buffers' own longest paths from 2.5 to 2.9\,ns (frame buffer) and 2.7 to 3.3\,ns (host FIFO). Routing adds wire delay everywhere; v0.7.2 had 4.76\,ns of slow-corner slack, so positive slack is expected, but the \sig{gds} workflow must be run again to confirm it. If it falls short, the read multiplexers can be split into a registered 16-way stage and a 4-way stage (one more clock of read latency), or the frame buffers moved into an IHP SRAM macro.
 
 \subsection{Place and route on Tiny Tapeout}
 
@@ -512,10 +514,11 @@ The host link is on the Tiny Tapeout UART pins, \sig{ui[3]} and \sig{uo[4]}, whi
 \section{Limits and future work}
 
 \begin{enumerate}
-\item \textbf{Return link bandwidth.} Two bytes per host entry. At 4 clocks per bit the link keeps up with USB low speed and the clocked standards. Full-size 10BASE-T frames (64 bytes and more) arrive faster; they are received but overflow the 16-entry buffer and are reported with the overflow flag.
-\item \textbf{Feeding fixed-timing lines.} \sig{DATA} streams during a frame, so packet length is no longer limited by the 8-entry host FIFO, but each entry costs 140 clocks on the instruction link at 7 clocks per bit. UART transmit keeps up to about 1.2\,Mbaud; faster fixed-timing lines must be preloaded (8 entries) or end with an underrun.
+\item \textbf{Return link bandwidth.} Two bytes per host entry. At 4 clocks per bit the link keeps up with USB low speed and the clocked standards. Long 10BASE-T frames arrive faster: with the 64-entry buffer of v0.7.3 a frame comes back whole up to about 120 bytes (32 with 16 entries), and a longer one is received but overflows and is reported with the overflow flag; a full-size 1,518-byte frame keeps 53\,\% of its bytes.
+\item \textbf{Feeding fixed-timing lines.} \sig{DATA} streams during a frame, so packet length is no longer limited by the host FIFO, but each entry costs 140 clocks on the instruction link at 7 clocks per bit. UART transmit keeps up to about 1.2\,Mbaud; faster fixed-timing lines must be preloaded (32 entries from v0.7.3, 8 before) or end with an underrun.
 \item \textbf{Head-of-line blocking.} A host entry waiting for the return link holds up the wire entries behind it. I\textsuperscript{2}C just stretches SCL; a timed transmit would pause. The appended CRC and the reply are exempt.
-\item \textbf{Manchester limits.} Receive needs at least 5 clocks per bit (50\,MHz for 10BASE-T); transmit needs an even divider (40 or 60\,MHz). The routed design's slowest path, 16.2\,ns at the slow corner, also fits a 60\,MHz clock (16.7\,ns), but the flow was only run at 50\,MHz.
+\item \textbf{Manchester limits, and no 10BASE-T transmit.} Receive needs at least 5 clocks per bit (50\,MHz for 10BASE-T); transmit needs an even divider, because the mid-bit transition must fall on a clock edge, and a 10\,Mb/s bit is 5 clocks at 50\,MHz. So 10BASE-T transmit is not supported at the 50\,MHz the layout is signed off for: it would need a 40\,MHz clock (which breaks receive) or 60\,MHz, and a host that can feed 10\,Mb/s through the instruction link. The routed design's slowest path, 16.2\,ns at the slow corner, also fits a 60\,MHz clock (16.7\,ns), but the flow was only run at 50\,MHz.
+\item \textbf{JTAG with TDI and TDO in one scan.} JTAG runs on both chains (TMS and TCK from chain A, TDI or TDO on chain B), so a scan either sends TDI or captures TDO with TDI held at 1. Both together need a third stream; a second output stream on chain A's pair pin would provide it.
 \item \textbf{Not supported yet.} Clock stretching as an I\textsuperscript{2}C target; a \emph{loop} action for \sig{BRANCH} (repeat a block without the host); a CRC over Manchester lines with a reply gap (the gap needs a non-Manchester timed line).
 \item \textbf{I\textsuperscript{2}C target speed.} Tested up to 1\,MHz SCL. Faster, the ACK after a repeated START can be late, because the previous frame's status entry must first reach the return link (head-of-line blocking).
 \item \textbf{Reset.} \sig{CLEAR} resets a channel through its asynchronous reset (\sig{rst\_n \&\& !clear}), driven from a control-unit flip-flop.

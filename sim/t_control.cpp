@@ -48,6 +48,9 @@ int main(int argc,char**argv){ if(argc>1) INS_R=atoi(argv[1]); env=c_env; power_
   { unsigned f=0; for(unsigned g:global_flags) f|=g; ok&=report("HDR CYC 0, START CYC 9, END LEN 0 and 17 -> cmd_error",(f&2)!=0,showst(global_flags)); } global_flags.clear();
   send_byte(0x00,0); settle(); wait_return();
   ok&=report("stop bit low -> rx_error flag",global_flags.size()==1&&global_flags[0]==1,showst(global_flags)); global_flags.clear();
-  program(cat({I_clear(),I_start(0,1,0,1),I_main(64,1)})); { B p; for(int i=0;i<9;i++){ B x=I_data(8,i); p.insert(p.end(),x.begin(),x.end()); } program(p); } wait_return();
-  ok&=report("9th DATA into the 8-entry host FIFO -> drop flag",global_flags.size()==1&&global_flags[0]==4&&t.p_host__full__a.get<bool>(),showst(global_flags));
+  const int HOST_DEPTH=32;   // host FIFO entries per chain (v0.7.3; 8 before)
+  program(cat({I_clear(),I_start(0,1,0,1),I_main(8*(HOST_DEPTH+1),1)})); { B p; for(int i=0;i<HOST_DEPTH;i++){ B x=I_data(8,i); p.insert(p.end(),x.begin(),x.end()); } program(p); } wait_return();
+  ok&=report("32 DATA entries fit the host FIFO, no drop",global_flags.empty()&&t.p_host__full__a.get<bool>(),showst(global_flags));
+  program(I_data(8,0x55)); wait_return();
+  ok&=report("33rd DATA into the 32-entry host FIFO -> drop flag",global_flags.size()==1&&global_flags[0]==4&&t.p_host__full__a.get<bool>(),showst(global_flags));
   printf(ok?"ALL PASS\n":"FAILED\n"); return !ok; }

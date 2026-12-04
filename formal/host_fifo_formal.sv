@@ -11,7 +11,9 @@
 // flush empties it. A tracked entry shows any value written comes out unchanged and in order.
 // =============================================================================
 
-module host_fifo_formal (
+module host_fifo_formal #(
+	parameter int DEPTH = 4
+) (
 	input logic clk,
 	input logic rst_n,
 	input logic flush,
@@ -21,7 +23,8 @@ module host_fifo_formal (
 	input logic pick
 );
 
-localparam int DEPTH = 4;
+// Counter width for any DEPTH (the .sby file proves depth 4 and the depth the chip uses).
+localparam int CW = $clog2(DEPTH) + 2;
 
 logic full;
 logic empty;
@@ -43,12 +46,16 @@ host_fifo #(
 );
 
 logic started;
-logic [3:0] count;
+logic [CW-1:0] count;
 logic tracking;
 logic [3:0] trackedValue;
-logic [3:0] trackedPos;
+logic [CW-1:0] trackedPos;
 logic wrFire;
 logic rdFire;
+// Read pointers of the FIFO (set by connect -set in the prove_chip task only).
+localparam int PW = $clog2(DEPTH) + 1;
+logic [PW-1:0] peek_wr;
+logic [PW-1:0] peek_rd;
 
 assign wrFire = wr_en && !full && !flush;
 assign rdFire = rd_en && !empty && !flush;
@@ -91,12 +98,18 @@ always_comb begin
 		assert (count <= DEPTH);
 		assert (empty == (count == 0));
 		assert (full == (count == DEPTH));
+`ifdef CHIP_DEPTH
+		// prove_chip (k-induction at the chip's depth): occupancy and flags only, tied to the pointers. Data order
+		// is proved by the depth-4 PDR task; the code is the same for every depth.
+		assert (count == CW'(PW'(peek_wr - peek_rd)));
+`else
 		if (tracking) begin
 			assert (trackedPos < count);
 			if (trackedPos == 0) begin
 				assert (dout == trackedValue);
 			end
 		end
+`endif
 	end
 end
 

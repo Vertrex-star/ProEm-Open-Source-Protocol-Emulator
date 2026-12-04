@@ -23,6 +23,7 @@
 \definecolor{sevenc}{HTML}{9D174D}
 \newcommand{\vseven}{\textcolor{sevenc}{\textsf{\small v0.7}}}
 \newcommand{\vseventwo}{\textcolor{sevenc}{\textsf{\small v0.7.2}}}
+\newcommand{\vseventhree}{\textcolor{sevenc}{\textsf{\small v0.7.3}}}
 \newcommand{\sig}[1]{\texttt{#1}}
 \setlist{itemsep=2pt,topsep=4pt}
 \setlength{\parskip}{4pt}
@@ -31,10 +32,10 @@
 \pagestyle{fancy}
 \fancyhf{}
 \lhead{\small Paul Vincent Bezzina \textbar{} ProEm - Open Source Protocol Emulator}
-\rhead{\small ISA draft v0.7.2}
+\rhead{\small ISA draft v0.7.3}
 \cfoot{\small\thepage}
 
-\title{ProEm Instruction Set\\\large Draft v0.7.2}
+\title{ProEm Instruction Set\\\large Draft v0.7.3}
 \author{Paul Vincent Bezzina}
 \date{26 November 2026}
 
@@ -222,7 +223,7 @@ Field & Meaning \\
 
 \subsection{\sig{DATA}}
 
-\sig{DATA} puts one \texttt{\{length, value\}} entry into the chain's 8-entry host FIFO, which feeds a write MAIN. When the FIFO is full (\sig{host\_full}) further entries are dropped and reported as a link event, so the RP2040 watches \sig{HOST\_FULL} (or counts) and paces its entries. The length (1--8) is \sig{N} + 1 and the value is the one operand byte, so each entry costs two bytes on the serial link. Entries can be loaded before \sig{RUN}.
+\sig{DATA} puts one \texttt{\{length, value\}} entry into the chain's 32-entry host FIFO (8 before \vseventhree), which feeds a write MAIN. When the FIFO is full (\sig{host\_full}) further entries are dropped and reported as a link event, so the RP2040 watches \sig{HOST\_FULL} (or counts) and paces its entries. The length (1--8) is \sig{N} + 1 and the value is the one operand byte, so each entry costs two bytes on the serial link. Entries can be loaded before \sig{RUN}.
 
 \paragraph{Streaming \vfive.} \sig{DATA} can keep arriving while a write frame runs, so a frame is no longer limited to what fits in the FIFO. What happens when MAIN runs out of data depends on the clock:
 \begin{itemize}
@@ -527,7 +528,7 @@ First byte & Second & Meaning \\
 \end{tabularx}
 \end{center}
 
-A frame whose host entries arrive faster than the return link can carry them fills the 16-entry frame buffer; further entries are dropped and the frame's status has the overflow bit set. Written bits are never dropped: write blocks wait for space.
+A frame whose host entries arrive faster than the return link can carry them fills the 64-entry frame buffer (16 before \vseventhree); further entries are dropped and the frame's status has the overflow bit set. Written bits are never dropped: write blocks wait for space.
 
 \section{END pair compare}\label{sec:pair}
 
@@ -709,16 +710,20 @@ Instruction & Bytes & Job \\
 
 A write from the controller returns \texttt{\{1,0\}} (the R/W bit) and the bytes, then status \texttt{01}. A read sends the \sig{DATA} entries loaded beforehand, returns \texttt{\{1,1\}} and \texttt{\{0,02\}} (the controller's final NACK), then status \texttt{41}. Tested from 417\,kHz to 1\,MHz SCL; above that the ACK after a repeated START can come late, because the previous frame's status entry must first reach the return link.
 
-\subsection{SWD-style acknowledge \vfive}
+\subsection{SWD host \vseventhree}
 
-Chain A as host, LSB first, SWCLK generated on the clock output (read back on pin 1), SWDIO open drain on pin 0. The request is written, the turnaround bit and the 3-bit acknowledge are read with \sig{ANY}, and the branch continues to the 33-bit data phase only for OK (\texttt{001}).
+Chain A as the SWD host, LSB first: SWCLK generated on the clock output (read back on pin 2), SWDIO push-pull on pin 0 and released for read bits (\sig{OUT} \sig{DRIVE} = \texttt{01}). The JTAG-to-SWD switch and line resets are plain write frames (\sig{START} writes the first byte, \sig{MAIN} the rest, \sig{RUN WRITE} so they run once). One program then serves every transaction:
 
 \begin{lstlisting}
-60   A0 00 00   B0 81 00 00 19   D0 80   10 88 00 A5
-21 01 40 00   22 43 40 00   F0 72 07 01   30 00 00 21   70 (per transaction)
+21 02 40 00   22 43 40 00   F0 32 07 01   30 80 00 21      (load once)
+10 88 00 req   7x                                          (per transaction)
 \end{lstlisting}
 
-OK returns \texttt{\{3,1\}}, four data bytes and the parity bit, then status \texttt{41}; WAIT or FAULT returns the acknowledge (\texttt{\{3,2\}} or \texttt{\{3,4\}}) and status \texttt{82}. The test uses an open-drain SWDIO model that samples on the rising edge of SWCLK; a real target drives push-pull, so check the turnaround timing against the target before relying on it.
+\sig{HDR 1} reads two bits and \sig{HDR 2} the 3-bit acknowledge, which the rule tests: only OK (\texttt{001}) continues. \sig{MAIN} is 33 bits that follow the run mode: \sig{RUN READ} (\texttt{71}) reads 32 data bits and parity, \sig{RUN WRITE} (\texttt{72}) writes them from five \sig{DATA} entries loaded first. The target changes SWDIO on the rising edge of SWCLK, and the chip samples just before its own rising edge (inputs reach the logic three clocks late), so every read bit is the one driven a clock earlier. Reading two bits before the acknowledge absorbs that: the request is followed by 38 clocks, exactly the count the target uses for a read and for a write, and the chip starts driving write data only after the target has released the line. A read returns \texttt{\{3,1\}}, four data bytes and the parity bit, then status \texttt{41}; WAIT or FAULT returns \texttt{\{3,2\}} or \texttt{\{3,4\}} and status \texttt{82}, after which a write's unused \sig{DATA} entries are dropped with \sig{HALT}. Before reconfiguring the chain after a frame, the host waits for \sig{SELECT\_A} to go inactive: the status can reach the host while the last bits are still leaving the pin. Tested in \sig{t\_swd} at SWCLK from 100\,kHz to 6.25\,MHz against a debug-port model, with no clash at any turnaround.
+
+\subsection{JTAG host \vseventhree}
+
+JTAG uses both chains. Chain A generates TCK on its clock output and writes the TMS sequence on its data pin; chain B uses TCK as its SYNC clock (\sig{CLOCK} SYNC on pin 2), so its bits line up with chain A's. For a write scan chain B writes TDI; for a read scan it reads TDO on pin 6 on every TCK edge while \sig{OUT} \sig{DRIVE} = \texttt{11} holds TDI at 1, and the host picks out the shift cycles. A DR scan of $n$ bits from Run-Test/Idle is the TMS sequence \texttt{1,0,0}, $n-1$ zeros, \texttt{1,1,0}; its first shift is cycle 3. Tested in \sig{t\_jtag} at TCK from 250\,kHz to 6.25\,MHz against a TAP model. A scan that sends arbitrary TDI and captures TDO in the same pass needs three streams and cannot be done.
 
 \subsection{CAN-style arbitration \vfive}
 
@@ -732,6 +737,10 @@ C7 id[10:3]   C2 id[2:0]   C7 data   72
 A lost arbitration stops the chip driving within the same bit and reports \texttt{C2}; the winning frame continues undisturbed on the line and can be received by the other chain. The arbitration test runs without bit stuffing. \vsix{} \sig{LINE} \sig{STUFF} = 5 with \sig{SANY} = 1 is now tested on its own: a CAN frame with stuffing is received, its CRC-15 checked, and the acknowledge driven into the ACK slot, both from a node model and chip to chip.
 
 \section{Version history}\label{sec:history}
+
+\subsection{v0.7.3 (4 December): deeper buffers}
+
+No new instructions and no new fields. The host FIFO grows from 8 to 32 entries and the frame buffer from 16 to 64, per channel: up to 32 \sig{DATA} entries can be loaded before \sig{RUN}, and the 33rd is dropped and reported; a 10BASE-T frame now comes back whole up to about 120 bytes. Two internal counters of entries in flight now follow the buffer depth (they were sized for 16 entries). Full SWD and JTAG host programs were added to the examples, using existing instructions only.
 
 \subsection{v0.7.2 (26 November): corrections from the second verification round}
 
@@ -824,7 +833,7 @@ Feature & State & Note \\
 Frame chain, control unit, groups, \sig{RUN} modes, END pair, \sig{SR}, \sig{HALT}, \sig{CLEAR}, \sig{DATA} & In RTL, tested & 1,800 random programs at pin level plus the tests below \\
 Line codec: NRZ, NRZI pair, Manchester, stuffing, SYNC, ASYNC, GENERATE, RECOVER & In RTL, tested & UART, SPI in all four modes, I\textsuperscript{2}C, PS/2, 10BASE-T RX, Manchester TX, USB low speed RX and TX; formal proof of the codec's entry accounting and output enables \\
 \sig{OUT}, \sig{LINK}, auto-baud, return link & In RTL, tested & Every test reads its results back over the return UART \\
-\sig{BRANCH}, \sig{ANY}, I\textsuperscript{2}C target, streaming and underrun \vfive & In RTL, tested & I\textsuperscript{2}C target, SWD-style and CAN-style tests, 600 random branch programs, cocotb controller-to-target loopback \\
+\sig{BRANCH}, \sig{ANY}, I\textsuperscript{2}C target, streaming and underrun \vfive & In RTL, tested & I\textsuperscript{2}C target, full SWD host, JTAG host on both chains, CAN-style tests, 600 random branch programs, cocotb controller-to-target loopback \\
 CRC check and append, reply, branch on CRC, CAN stuffing \vsix & In RTL, tested & USB CRC-16 and CRC-5 with ACK, USB transmit with CRC, CAN CRC-15 with ACK from a node model and chip to chip, random widths and polynomials looped chip to chip; formal proof of the CRC unit \\
 22-bit \sig{DIV}, \sig{BND}, \sig{SEEK}, \sig{BYTE} and \sig{SPAN} CRCs, release while reading \vseven & In RTL, tested & RC5 at 1.778\,ms bits, K-Line 5-baud init, DALI received by the Manchester decoder, LIN header with a gap, Modbus and SMBus CRCs checked on chip, 3-wire SPI and MDIO push-pull; sixteen standards in \sig{t\_standards} \\
 NRZI single-ended, Manchester Thomas & In RTL, not tested & Same paths as the tested codes \\
@@ -834,7 +843,7 @@ NRZI single-ended, Manchester Thomas & In RTL, not tested & Same paths as the te
 
 Known limits:
 \begin{enumerate}
-\item The return link carries two bytes per host entry. Full-size 10BASE-T frames (64 bytes and up) arrive faster than even a 4-clock link can return them; they are reported as overflows.
+\item The return link carries two bytes per host entry. 10BASE-T frames longer than about 120 bytes arrive faster than even a 4-clock link can return them; they are reported as overflows.
 \item The instruction link rate sets how fast \sig{DATA} can feed a fixed-timing line during a frame (about 1.2\,Mbaud UART at 7 clocks per bit); faster lines must be preloaded or end with an underrun.
 \item A host entry waiting for the return link holds up the wire entries behind it; I\textsuperscript{2}C just stretches SCL, but a timed transmit would pause, and an I\textsuperscript{2}C target above 1\,MHz can answer late after a repeated START. The CRC and the reply are exempt: they reach the line codec directly.
 \item A generated clock needs \sig{DIV} $\ge$ 4, because input pins reach the logic three clocks late.

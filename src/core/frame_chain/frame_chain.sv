@@ -14,7 +14,7 @@
 
 module frame_chain #(
 	parameter int blocks = 7,
-	parameter int buffer_depth = 16
+	parameter int buffer_depth = 64
 ) (
 	input logic clk,
 	input logic rst_n,
@@ -114,8 +114,11 @@ logic[12:0] tx_raw;
 logic[7:0] tx_flipped;
 logic[7:0] tx_data;
 logic tx_covered;
-logic[4:0] outstanding;
-logic[4:0] queued;
+// Wire entries in flight: at most the frame buffer, the dispatcher, the codec's two holding registers and the tail's
+// entries, so the width follows the buffer depth (fixed at 5 bits before v0.7.3, which a 64-entry buffer overflows).
+localparam int FLIGHT_WIDTH = $clog2(buffer_depth + 16) + 1;
+logic[FLIGHT_WIDTH-1:0] outstanding;
+logic[FLIGHT_WIDTH-1:0] queued;
 logic[7:0] status_flags;
 
 logic input_bit;
@@ -246,7 +249,7 @@ assign end_input = end_pair ? (!end_a && !end_b) : end_a;
 assign mode_read = (mode == 2'd1);
 assign mode_write = (mode == 2'd2);
 assign armed_now = internal_armed || run;
-assign line_free = (outstanding == 5'd0) && !(|(block_push & block_writing));
+assign line_free = (outstanding == '0) && !(|(block_push & block_writing));
 assign read_tick = tick && line_free;
 assign rearm_done = rearm_wait && end_success;
 assign space = !out_almost_full;
@@ -343,8 +346,8 @@ always_ff@(posedge clk or negedge rst_n) begin
 		crc_restart_q <= crc_restart;
 		crc_bits_q <= crc_bits;
 		crc_len_q <= crc_len;
-		outstanding <= outstanding + {4'd0, wire_accept} + {4'd0, tail_take} - {4'd0, tx_done} - {4'd0, discard};
-		queued <= queued + {4'd0, wire_accept} - {4'd0, tx_take} - {4'd0, discard};
+		outstanding <= outstanding + FLIGHT_WIDTH'(wire_accept) + FLIGHT_WIDTH'(tail_take) - FLIGHT_WIDTH'(tx_done) - FLIGHT_WIDTH'(discard);
+		queued <= queued + FLIGHT_WIDTH'(wire_accept) - FLIGHT_WIDTH'(tx_take) - FLIGHT_WIDTH'(discard);
 		start_prev <= block_success[0];
 		internal_cancel <= cancel_now;
 		if (frame_reset) begin
@@ -685,7 +688,7 @@ assign tail_start = main_done_raw && (|tail_need) && !tail_active;
 assign tail_step = tail_remaining & (~tail_remaining + 6'd1);
 assign tail_wire = (tail_step != 6'b000001);
 assign tail_push = tail_active && !crc_busy && !tail_wire && !(|block_push) && !main_valid && !sr_accept && !out_full && space && !(abort && !branch_abort) && !halt;
-assign tail_valid = tail_active && !crc_busy && tail_wire && !tail_skip && (queued == 5'd0) && !(|block_push) && !main_valid && !sr_accept && !abort && !halt && !internal_cancel;
+assign tail_valid = tail_active && !crc_busy && tail_wire && !tail_skip && (queued == '0) && !(|block_push) && !main_valid && !sr_accept && !abort && !halt && !internal_cancel;
 assign tail_take = tail_valid && tail_ready;
 assign tail_advance = tail_push || tail_take;
 assign tail_skip = tail_active && !crc_busy && (tail_step == 6'b001000) && !reply_fire && !abort && !halt;

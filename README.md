@@ -7,6 +7,24 @@ bit per clock, with exact timing, and sends back what it received plus a status 
 Target: IHP SG13CMOS5L 130 nm through [Tiny Tapeout](https://tinytapeout.com) (8 × 4 tiles), 50 MHz.
 Top module for Tiny Tapeout: `tt_um_vertrex_star_proem`.
 
+## 26 serial standards from one 16-instruction ISA
+
+Every standard below runs on the same silicon; only the instruction bytes the host sends change.
+Each one is tested at pin level in simulation. Those in **bold** have dedicated end-to-end tests;
+the rest use the ready-made programs in [docs/standards_guide.pdf](docs/standards_guide.pdf).
+JTAG was never designed in: it was added after the RTL was frozen, from existing instructions only
+(see [Adding a protocol after fabrication](#adding-a-protocol-after-fabrication)).
+
+| Area | Standards |
+| --- | --- |
+| Embedded and board level | **UART**, **SPI** (controller in all four modes, and target), 3-wire SPI, **I2C** (controller and target), SMBus/PMBus, SD card (SPI mode), MDIO |
+| Debug ports | **SWD** (JTAG-to-SWD switch, line reset, DP reads and writes, WAIT, FAULT, parity), **JTAG** (TAP reset, IDCODE, IR and DR scans) |
+| PC and consumer | **USB low speed** (receive and transmit, CRC-5/CRC-16, handshake), **PS/2**, RC5 infrared, MIDI |
+| Automotive | **CAN** (bit stuffing, arbitration, CRC-15, acknowledge), CAN 2.0B / NMEA 2000, LIN, K-Line |
+| Industrial | RS-232/422/485, Modbus RTU, PROFIBUS DP, SDI-12 |
+| Networking and line codes | **10BASE-T** Ethernet receive, **Manchester** transmit |
+| Lighting, stage and marine | DMX512, DALI, NMEA 0183 |
+
 ![Architecture](docs/images/protocol_emulator_architecture.png)
 ## Contribution
 
@@ -22,13 +40,15 @@ Top module for Tiny Tapeout: `tt_um_vertrex_star_proem`.
 | --- | --- |
 | Channels | 2 independent channels, A and B, running at the same time |
 | Host link | UART in with auto-baud, UART out at a rate set by `LINK` (down to 4 clocks per bit) |
-| Verified at pin level | UART, SPI (controller in all four modes, and target), I2C controller and target, PS/2, 10BASE-T receive, Manchester transmit, USB low speed receive and transmit with CRC-5/CRC-16 and handshake, SWD-style acknowledge handling, CAN with bit stuffing, arbitration, CRC-15 and acknowledge; plus RS-232/422/485, MIDI, NMEA 0183, PROFIBUS DP, Modbus RTU, DMX512, LIN, K-Line, SDI-12, SMBus/PMBus, MDIO, SD card (SPI), 3-wire SPI, DALI, CAN 2.0B / NMEA 2000, RC5 infrared |
+| Standards | 26, all tested at pin level (see the table above): 10 with dedicated end-to-end tests, 16 with ready-made programs |
+| Buffers (v0.7.3) | Per channel: 32-entry host FIFO for write data, 64-entry frame buffer for received data (8 and 16 before) |
 | Reacting on chip | `BRANCH` rules change a frame's direction, or abort it, from a field just received or from the line not reading back what the chip drove |
 | CRC and reply on chip | Any CRC of 1 to 16 bits, checked on receive or appended on transmit; a fixed reply (USB ACK, CAN ACK slot) sent a set number of bits after a good or bad frame |
 | Long packets | `DATA` streams while a frame runs; fixed-timing lines report an underrun if the data runs out |
-| Logic | 19,417 cells after synthesis, 26,069 after place and route (32.4 % of the 8 × 4 core area) |
-| Timing | Met after routing at all three corners on CMOS5L: 4.76 ns setup slack at 1.08 V, 125 °C (up to 66 MHz) |
-| Instruction set | ISA v0.7.2, see [docs/protocol_emulator_isa.pdf](docs/protocol_emulator_isa.pdf) |
+| Logic | v0.7.2 layout: 19,417 cells after synthesis, 26,069 after place and route (32.4 % of the 8 × 4 core area). v0.7.3's deeper buffers add about 6,400 cells (estimate, about 49 % of the core) |
+| Timing | v0.7.2 layout: met after routing at all three corners on CMOS5L, 4.76 ns setup slack at 1.08 V, 125 °C (up to 66 MHz). v0.7.3 estimate: 0.4 ns longer worst path before routing (see Layout) |
+| Verification | 16 blocks proven with SymbiYosys (FIFOs also at the chip's own depths), mutation score 91.6 %, Lean 4 proofs, 35 pin-level test groups, gate-level tests |
+| Instruction set | ISA v0.7.3 (v0.7.2 instructions, deeper buffers), see [docs/protocol_emulator_isa.pdf](docs/protocol_emulator_isa.pdf) |
 
 ## How it works
 
@@ -82,6 +102,46 @@ New to the toolchain? [docs/toolchain_guide.pdf](docs/toolchain_guide.pdf) expla
 tests, cocotb, lint, coverage, sigrok, formal proofs, the ASIC flow, timing and Tiny Tapeout from
 the start. [docs/README.md](docs/README.md) lists every document.
 
+## Adding a protocol after fabrication
+
+A new standard is a new program, not new hardware. JTAG shows it: it was not one of the standards
+the chip was designed for, and was added after the RTL was frozen, using only existing instructions:
+
+1. **Map the signals to the blocks.** JTAG needs TCK, TMS, TDI and TDO. Chain A generates TCK on
+   its clock pin and sends the TMS sequence as a write MAIN. Chain B uses TCK as its SYNC clock, so
+   every bit it sends (TDI) or samples (TDO) lines up with chain A's.
+2. **Write the frames.** Each scan is one chain A frame of TMS bits (to Shift-DR, n bits, back to
+   Run-Test/Idle). For a write scan chain B sends the TDI bits; for a read scan it samples TDO on
+   every TCK edge while holding TDI at 1, and the host picks the shift cycles out of the result.
+3. **Test against a model.** `sim/t_jtag.cpp` runs a TAP model at the pins: reset, IDCODE, an IR
+   scan, a 32-bit DR write and read-back, and BYPASS, at TCK from 250 kHz to 6.25 MHz.
+
+SWD was handled the same way: the full debug-port sequence (the JTAG-to-SWD switch, line resets,
+reads and writes with their turnarounds, WAIT, FAULT and parity) is a request header, two
+turnaround bits, a 3-bit acknowledge with a `BRANCH` rule, and a 33-bit MAIN whose direction
+follows `RUN READ` or `RUN WRITE` (`sim/t_swd.cpp`, SWCLK from 100 kHz to 6.25 MHz, with a target
+model that drives SWDIO push-pull and fails the test on any turnaround clash). Both are in the
+[standards guide](docs/standards_guide.pdf) and in [host/proem_host.py](host/proem_host.py).
+
+**What does not fit**, and why:
+
+* **JTAG scans that send arbitrary TDI and capture TDO in the same pass.** That needs three
+  streams at once (TMS, TDI, TDO) and a channel pair has two. Read scans hold TDI at 1, which is
+  enough for IDCODE, boundary-scan sampling and ARM's JTAG-DP (all ones selects the harmless
+  RDBUFF read); writes are separate scans. A fix would be a second output stream on chain A's pair
+  pin, so TMS and TDI come from one chain.
+* **10BASE-T transmit at 50 MHz.** A Manchester bit needs a transition halfway through, and a
+  10 Mb/s bit is 5 clocks at 50 MHz, so the halfway point falls between clocks. Transmit works with
+  an even number of clocks per bit (a 40 or 60 MHz clock), but receive needs at least 5 and the
+  layout is signed off at 50 MHz only. The host also cannot feed a full Ethernet frame at 10 Mb/s
+  through the instruction link. Receive is supported; transmit is not claimed.
+* **Frames with more than six fixed fields before the payload, or more than two decisions per
+  frame.** These are limits of the block counts (six headers, two `BRANCH` rules); longer
+  structures are split across frames by the host.
+* **Long received frames at a fast line rate.** The return link sends two bytes per entry, so a
+  10BASE-T frame longer than about 120 bytes overflows the 64-entry buffer; the overflow is always
+  reported in the frame's status.
+
 ## Repository layout
 
 ```
@@ -101,6 +161,7 @@ sim/                pin-level test bench (bench.h) and the tests (t_*.cpp)
   verilator/        adapter that runs the same tests on Verilator, for coverage
 host/               Python host library (proem_host.py) and how to drive the chip
 formal/             formal proofs (SymbiYosys): harnesses and .sby files
+lean/               Lean 4 proofs of the reference properties, for every size
 lint/               waivers.vlt, the reviewed Verilator warnings
 scripts/            run.sh (all tests + synthesis), lint.sh, coverage.sh, sigrok_check.py,
                     formal.sh (all proofs), synth_ihp.sh (IHP area), sta.sh (timing estimate),
@@ -110,8 +171,9 @@ docs/               every document as a PDF (README.md lists them), info.md (dat
   latex/            the LaTeX source of each PDF (build with scripts/docs.sh)
   images/           architecture diagram and layout picture
   diagram/          diagram generator (make_diagram.py) and its fonts (SIL OFL)
-.github/workflows/  gds (Tiny Tapeout GDS, precheck, gate-level test, viewer), test (cocotb),
-                    docs (datasheet check), sim (every pin-level test, sigrok, lint), formal (every proof)
+.github/workflows/  gds (Tiny Tapeout GDS, precheck, gate-level test, viewer; run by hand), test (cocotb),
+                    docs (datasheet check), sim (every pin-level test, sigrok, lint), formal (every proof),
+                    lean (Lean proofs)
 ```
 
 Module hierarchy:
@@ -172,6 +234,10 @@ lines (I2C, USB) work on a single pad. A channel only drives its pads when `OUT`
 
 The GDS file, pictures of the layout and a summary of space, power and performance are in [gds/](gds/README.md).
 
+**v0.7.3 needs a new layout.** v0.7.3 makes the buffers deeper (below), so the GDS in `gds/` (built
+from v0.7.2) no longer matches the RTL until the `gds` workflow is run again (Actions tab, `gds`,
+Run workflow). The figures in this section are from the v0.7.2 layout.
+
 From v0.7.2 the project uses **8 × 4 tiles** (1724.16 × 710.64 µm, set in `info.yaml`). The
 layout was built by the `gds` workflow on 27 November 2026, after the host UART moved to the Tiny Tapeout UART pins, with the Tiny Tapeout CMOS5L flow
 (LibreLane 3.1.0.dev3, IHP-Open-PDK); the GDS, LEF and pictures are in [gds/](gds/README.md).
@@ -194,6 +260,61 @@ timing work of v0.7.1 (a registered CRC input, a faster CRC update, registered F
 state, and setup repair after global routing in `src/config.json`) is kept, and is described in
 [docs/verification_report.pdf](docs/verification_report.pdf).
 
+**v0.7.3: deeper buffers, and what they cost.** v0.7.2 used a third of the 8 × 4 area, so v0.7.3
+spends some of the rest where the design was short: the frame buffer goes from 16 to 64 entries
+and the host FIFO from 8 to 32, per channel. A 10BASE-T frame now comes back whole up to about
+120 bytes (32 before; a minimum-size 64-byte frame no longer overflows), a full-size 1,518-byte
+frame keeps 53 % of its bytes instead of about half, and a whole USB low-speed packet or a 256-bit
+JTAG scan fits in the host FIFO before `RUN`, so it can no longer underrun.
+
+| CMOS5L, slow corner (1.08 V, 125 °C), synthesis estimates | 16 / 8 (v0.7.2) | 32 / 16 | 64 / 32 (v0.7.3) |
+| --- | --- | --- | --- |
+| Cells after synthesis (`scripts/synth_ihp.sh` flow) | 18,174 | 20,320 | 24,557 |
+| Cell area | 310,031 µm² | 362,322 µm² | 467,386 µm² |
+| Expected utilisation after place and route (scaled from v0.7.2) | 32.4 % (measured) | about 38 % | about 49 % |
+| Worst register-to-register path, fanout buffered, no wires | 8.47 ns | not re-run | 8.89 ns |
+
+Making the buffers deeper also exposed a hidden limit: two counters in the frame chain that track
+entries in flight were 5 bits wide, enough for 16 entries but not 64. The NMEA 0183 transmit test
+caught it (32 queued entries overflowed the count and frames ran together); their width now
+follows the buffer depth.
+
+The buffers are built from flip-flops, and the only paths that grow are their read multiplexers
+(16 to 64 inputs) and the pointer decode that drives them. Both FIFOs already register their output
+(the frame buffer's `dout`, the host FIFO's head entry), so the longer multiplexer sits between two
+flip-flops and does not join the chain or codec paths that set the clock period: the worst path in
+the whole design moves by 0.4 ns (an earlier synthesis run gave 0.1 ns; ABC varies by about that much). Timed on their own (fanout buffered, no wires), the frame
+buffer's longest path grows from 2.5 to 2.9 ns and the host FIFO's from 2.7 to 3.3 ns, against a
+20 ns period. Wires will add
+to every path after routing; v0.7.2 had 4.76 ns to spare at the slow corner, so the expected result
+is still positive slack, but only the re-run of the `gds` workflow can confirm it. If it falls short:
+(1) let the flow's setup repair run again (it already runs after global routing), (2) split each read
+multiplexer into a registered first stage of 16 and a 4-way second stage, which costs one clock of
+read latency and needs the FIFO proofs re-run, or (3) move the frame buffers into an IHP SRAM macro,
+which the challenge allows. Expect more hold buffers and a larger clock tree (about 1,800 more
+flip-flops), and roughly 13 to 15 mW typical instead of 10.5 mW.
+
+## Use of AI tools
+
+The challenge asks entrants to document AI use. ProEm's architecture, instruction set and RTL were
+designed and written by the authors. From the second verification round (November 2026) onwards,
+Anthropic's Claude was used as an assistant for:
+
+* the formal harnesses for the ten blocks proven in that round, the mutation-testing script, and the
+  verification report that describes them;
+* finding the seven issues in the verification report and proposing the v0.7.2 fixes;
+* the Lean 4 proofs in `lean/`;
+* the move to 8 × 4 tiles, the move of the host UART to the Tiny Tapeout UART pins, and the v0.7.3
+  buffer sizes with their timing estimates;
+* the SWD and JTAG programs, their tests and the host library functions for them;
+* documentation: file headers, this README, and updates to the PDFs.
+
+Nothing it produced is accepted on its word. Every RTL change is covered by the formal proofs and
+the pin-level suite; every proof harness is checked by mutation testing, so a harness that passes
+without checking anything is caught; the Lean proofs are checked by Lean's kernel; the layout comes
+only from the official Tiny Tapeout flow on GitHub; and every change was reviewed by the lead author
+before it was committed.
+
 ## Running the tests
 
 Needs Linux, macOS or WSL on Windows, with `g++`, Python 3 and Yosys:
@@ -212,39 +333,50 @@ Every test resets the chip, sends `0x55` for auto-baud, programs it with instruc
 
 | Test | What it covers |
 | --- | --- |
-| `t_control` | auto-baud, error flags, `HALT`, `CLEAR`, `LINK`, watchdog, START alignment, dropped `DATA` |
+| `t_control` | auto-baud, error flags, `HALT`, `CLEAR`, `LINK`, watchdog, START alignment, 32 `DATA` entries kept and the 33rd dropped |
 | `t_uart` | UART receive from a sender 2 % off rate, transmit on the other channel |
 | `t_spi` | SPI controller full duplex against a slave model; SPI target against a master model |
 | `t_i2c` | I2C controller on an open-drain bus: write, read with repeated START, clock stretching, NACK |
 | `t_ps2` | PS/2 device to host |
-| `t_ethernet` | 10BASE-T receive from a jittered Manchester line, CRC checked; overflow reporting |
+| `t_ethernet` | 10BASE-T receive from a jittered Manchester line, CRC checked; a 64-byte frame returned whole; a 300-byte frame's overflow reported |
 | `t_manchester` | Manchester transmit decoded by the other channel |
 | `t_usb` | USB low speed receive (stuffing, SE1 and stuff errors), transmit, and loopback |
 | `t_random` | 1,800 random programs in both bit orders |
 | `t_i2c_target` | I2C target at 0x42: write, read (branch on R/W), wrong address, repeated START; SCL 417 kHz and 1 MHz |
-| `t_branch` | SWD-style acknowledge (OK continues, WAIT and FAULT abort); CAN-style arbitration won and lost |
+| `t_branch` | acknowledge handling (OK continues, WAIT and FAULT abort); CAN-style arbitration won and lost |
 | `t_stream` | underrun abort; 12-byte UART and 20-byte SPI frames fed while running |
 | `t_random_branch` | 600 random branch programs: capture-any header, random rules, actions and run modes |
 | `t_standards` | 16 more standards, receive and transmit (42 checks), including RC5 infrared and the v0.7 features: RS-232/422/485 with driver enable, MIDI, NMEA 0183, PROFIBUS DP, Modbus RTU, DMX512, LIN master and slave, K-Line fast init, SDI-12, SMBus with PEC, MDIO, SD card CMD0/CMD8 with CRC-7, 3-wire SPI, DALI, CAN 2.0B extended (NMEA 2000) |
 | `t_modes` | SPI controller in all four modes against a device that needs hold time; both BRANCH rules; NOP |
 | `t_crc` | USB CRC-16 receive with ACK reply, CRC-5 tokens, USB transmit with CRC appended; CAN with stuffing, CRC-15 and ACK slot from a node model and chip to chip; 60 random CRCs looped chip to chip |
+| `t_swd` | full SWD host against an ADIv5 debug-port model: JTAG-to-SWD switch, line reset, DPIDR, ABORT, CTRL/STAT power-up handshake, WAIT, FAULT, bad write parity, no response before DPIDR, no turnaround clash; SWCLK 100 kHz to 6.25 MHz |
+| `t_jtag` | JTAG host on both chains against an IEEE 1149.1 TAP model: reset, IDCODE, IR scan, 32-bit DR write and read-back, BYPASS; TCK 250 kHz to 6.25 MHz |
 
 ## Formal proofs
 
-Six modules are proven with [SymbiYosys](https://github.com/YosysHQ/sby), for every possible
-input sequence and with no depth limit: the host FIFO, the frame buffer (including commit and
-rollback), the UART transmitter (for every clocks-per-bit value), the branch unit (against a
-model of the BRANCH rules), the CRC unit (against a bit-by-bit CRC of every width) and the line
-codec's entry accounting and output enables (every configuration left free). Most take
-a few seconds; the CRC proof takes about four minutes. With the
+Sixteen RTL blocks are proven with [SymbiYosys](https://github.com/YosysHQ/sby),
+for every possible input sequence and with no depth limit: the host FIFO, frame buffer, UART
+receiver and transmitter, control unit (against a second decoder written from the ISA), return
+path, entry dispatcher, branch unit, CRC unit, line codec, start router, START, header, MAIN and
+END counters, and the watchdog. Each harness wraps the unchanged RTL with a small reference model,
+mostly written from the ISA rather than the RTL; each proof also has a cover task showing its
+interesting cases are reachable, and mutation testing (`scripts/mutate.py`) checks that planted
+faults make the proofs fail. With the
 [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build) installed:
 
 ```sh
-bash scripts/formal.sh
+bash scripts/formal.sh                # every prove and cover task, the FIFOs also at depth 8 and at the chip's depths
+FORMAL_DEEP=1 bash scripts/formal.sh  # adds the wider uart_rx ratios and the return_path line check
 ```
 
 [formal/README.md](formal/README.md) lists what each proof covers, and
-the formal part of [docs/toolchain_guide.pdf](docs/toolchain_guide.pdf) explains the method.
+[docs/verification_report.pdf](docs/verification_report.pdf) explains the method, the assumptions
+each proof relies on, the mutation scores and how far each proof can be trusted.
+
+The [lean/](lean/README.md) folder adds machine-checked Lean 4 proofs of four reference properties
+for every size, not only the chip's: the CRC detects every single-bit error, the return path's
+round robin is fair, MAIN's entries decode back to exactly the bits on the line, and the start
+router runs one block at a time (`cd lean && lake build`).
 
 ## Other checks
 
@@ -255,8 +387,8 @@ python3 scripts/sigrok_check.py       # standards waveforms decoded by sigrok-cl
 PDK_ROOT=path/to/IHP-Open-PDK bash scripts/synth_ihp.sh typ_1p20V_25C   # area and logic depth in CMOS5L cells
 ```
 
-[docs/verification_report.pdf](docs/verification_report.pdf) gives the results and the two
-bugs they found.
+[docs/verification_report.pdf](docs/verification_report.pdf) gives the results, the seven findings of
+the second verification round and how each was resolved.
 
 ## Regenerating the diagram and the PDFs
 
@@ -268,14 +400,17 @@ bash scripts/docs.sh                     # rebuilds every PDF in docs/ (needs pd
 
 ## Status and limits
 
-All tests and all sixteen formal proofs pass on v0.7.2, and the design places, routes and meets
-timing at every corner on 8 × 4 Tiny Tapeout tiles on the CMOS5L template, with DRC and LVS clean.
-Known limits are listed in the design reference; the main ones are the return link bandwidth
-(full-size Ethernet frames overflow and are reported) and the instruction link rate when feeding
-fast fixed-timing lines. Every block has a formal proof except the integration of the frame
+All tests and all sixteen formal proofs pass on v0.7.3. The v0.7.2 design places, routes and meets
+timing at every corner on 8 × 4 Tiny Tapeout tiles on the CMOS5L template, with DRC and LVS clean;
+v0.7.3 (deeper buffers) needs the `gds` workflow run again before it can say the same. Known limits
+are listed in [Adding a protocol after fabrication](#adding-a-protocol-after-fabrication) and the
+design reference; the main ones are the return link bandwidth (10BASE-T frames longer than about
+120 bytes overflow, and say so), 10BASE-T transmit (not possible at 50 MHz), JTAG scans that need
+TDI and TDO in the same pass, and the instruction link rate when feeding fast fixed-timing lines. Every block has a formal proof except the integration of the frame
 chain, the channel and the chip core, and the line codec's data path; those are covered by
-simulation and sigrok (see the verification report). Still to do: a green `gds` run on GitHub
-(it adds the full KLayout DRC of the precheck) and a test on real hardware.
+simulation and sigrok (see the verification report). The `gds` workflow, its precheck (with the
+full KLayout DRC) and the gate-level test passed on GitHub for v0.7.2. Still to do: the v0.7.3 layout
+run, and a test on real hardware.
 
 ## Licence
 

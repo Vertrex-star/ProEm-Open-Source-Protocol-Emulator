@@ -62,7 +62,7 @@ A(f'<rect width="{W}" height="{H}" fill="{C["bg"]}"/>')
 
 T(60,80,"ProEm · Protocol Emulator ASIC",48,w=700,anchor="start",fam="disp")
 T(W-60,72,"Paul Vincent Bezzina  |  Open Source Protocol Emulator",20,C["muted"],anchor="end",w=500)
-T(60,118,"Full architecture · ISA v0.7.2 · IHP 130 nm through Tiny Tapeout (8 × 4 tiles) · 50 MHz system clock",20,C["muted"],anchor="start")
+T(60,118,"Full architecture · ISA v0.7.3 · IHP 130 nm through Tiny Tapeout (8 × 4 tiles) · 50 MHz system clock",20,C["muted"],anchor="start")
 
 rect(300,160,2100,1300,"none",C["muted"],r=16,sw=1.6,dash="10 7")
 T(322,190,"CHIP · protocol_emulator",15,C["muted"],anchor="start",w=500,fam="mono")
@@ -71,7 +71,7 @@ box(40,220,220,1220,"RP2040",["host / demo board","","sends ISA bytes","0x55 fir
 box(2440,220,320,1220,"Bus & pads",["pin_in[7:0] → chip","","per channel, each with","an output enable:","data · pair (D−)","clock · select","","open drain: enable","pulls the pad low","","bidirectional pads","(SDA, SCL, D+, D−)","are read back","through pin_in","","UART · SPI · I²C · PS/2","10BASE-T · USB LS · CAN"],"plain",28,14)
 
 box(330,220,290,120,"UART receiver",["auto-baud on 0x55 (8 bit times)","8N1 → byte + valid","rx_error on a low stop bit"],"cf",20)
-box(330,380,290,300,"Control unit",["ISA v0.7.2 decoder","opcode · CH · N + 0–4 operands","","registered cfg bus → chain A / B","RUN · HALT · CLEAR pulses","DATA → host FIFO · BRANCH: rules,","CRC set-up and reply pattern","LINE · CLOCK · OUT per channel","LINK divider for the return","cmd_error on bad BRANCH / HDR"],"cf",22)
+box(330,380,290,300,"Control unit",["ISA v0.7.3 decoder","opcode · CH · N + 0–4 operands","","registered cfg bus → chain A / B","RUN · HALT · CLEAR pulses","DATA → host FIFO · BRANCH: rules,","CRC set-up and reply pattern","LINE · CLOCK · OUT per channel","LINK divider for the return","cmd_error on bad BRANCH / HDR"],"cf",22)
 box(330,1250,290,180,"Return path",["round robin: A · B · link events","2-byte messages","{10 C 0 len} + value","len 14 = CRC result","len 15 = frame status","UART TX at the LINK rate"],"gold",22)
 line([(262,280),(328,280)],C["cf"]); labbg(295,270,"rx_serial",C["cf"])
 line([(475,340),(475,378)],C["cf"])
@@ -99,7 +99,7 @@ rect(700,424,840,40,"#FFFFFF",C["ink"],r=6,sw=1.4)
 T(1120,450,"start_router: next active block · branch_unit: 2 rules switch to read / write or abort on a received field or a read-back mismatch",14,C["ink"],w=500)
 box(700,486,180,184,"END",["16-bit window","one pin, or the","D+ / D− pair:","SE0 ends,","SE1 aborts","raw pins, end_tick"],"tx",20,12.5)
 box(895,486,275,184,"MAIN",["read: bits → bytes,","to a count or until END","write: host entries,","split at count and bytes","ACK slot after each byte","fixed or follows RUN mode"],"rx",22,12.5)
-box(1185,486,205,184,"Frame buffer",["16 × {wire, len, value}","commit · rollback","status entry per frame","writes wait at","almost full"],"gold",20,12.5)
+box(1185,486,205,184,"Frame buffer",["64 × {wire, len, value}","commit · rollback","status entry per frame","writes wait at","almost full"],"gold",20,12.5)
 box(1405,486,135,184,"Watchdog",["no bit, entry","or tx_done","for N clocks","→ end frame"],"plain",18,12.5)
 line([(1170,578),(1183,578)],C["gold"],sw=1.8)
 line([(880,578),(893,578)],C["tx"],sw=1.8)
@@ -108,7 +108,7 @@ box(990,680,350,78,"CRC unit + tail",["1–16 bits in wire order, input register
 line([(1132,672),(1132,680)],C["rx"],sw=1.6)
 line([(1340,714),(1612,714),(1612,822),(1658,822)],C["tx"],sw=2); lab(1480,706,"CRC, reply (direct)",C["tx"],"middle",size=12)
 
-box(680,790,225,240,"Host FIFO",["8 × {length, value}","filled by DATA","feeds a write MAIN","","host_full → drop flag"],"tx",20,13)
+box(680,790,225,240,"Host FIFO",["32 × {length, value}","filled by DATA","feeds a write MAIN","","host_full → drop flag"],"tx",20,13)
 box(925,790,390,240,"Controls & status",["RUN · RUN READ · RUN WRITE","HALT · CLEAR · ORDER · WDOG","groups pick blocks per run mode","SR → length-0 wire entry = Sr","","status entry at each frame end:","complete · abort · timeout","line error · overflow · underrun","branch matched · branch abort","CRC result entry just before it"],"cf",20,12.5)
 box(1335,790,225,240,"Entry dispatcher",["reads the buffer in order","wire → encoder","host + status → return","status entry = frame mark","for STOP / end of packet"],"gold",20,13)
 line([(800,788),(800,778),(960,778),(960,672)],C["tx"],sw=2); lab(808,790+0,"",C["tx"],size=12); lab(966,776,"host entries",C["tx"],size=12)
@@ -163,10 +163,10 @@ for i,(nm,ls,k) in enumerate(cards):
     x=60+i*337
     box(x,1578,324,140,nm,ls,k,22,13.5)
 T(60,1744,"plus 16 more standards, receive and transmit: RS-232/422/485 · MIDI · NMEA 0183 · PROFIBUS DP · Modbus RTU · DMX512 · LIN · K-Line · SDI-12 · SMBus/PMBus · MDIO · SD card · 3-wire SPI · DALI · CAN 2.0B / NMEA 2000 · RC5 infrared",15,C["ink"],anchor="start",w=500)
-T(60,1768,"and 1,800 random programs, 600 random branch programs, 60 random CRCs chip to chip, SWD-style acknowledge, streaming and underrun, control tests: auto-baud, HALT, CLEAR, LINK, watchdog, error flags",15,C["muted"],anchor="start")
+T(60,1768,"and 1,800 random programs, 600 random branch programs, 60 random CRCs chip to chip, full SWD host and JTAG on both channels (added after the RTL froze), streaming and underrun, control tests: auto-baud, HALT, CLEAR, LINK, watchdog, error flags",15,C["muted"],anchor="start")
 
 T(60,1806,"Where the logic cells go",28,w=700,anchor="start",fam="disp")
-T(372,1806,"IHP cells per block (hierarchical synthesis, 19,145 in all) · routed layout: 26,069 cells with repair buffers and clock tree, 32.4 % of the 8 × 4 core · timing met at every corner",16,C["muted"],anchor="start")
+T(372,1806,"IHP cells per block, v0.7.2 (hierarchical synthesis, 19,145 in all) · v0.7.2 layout: 26,069 cells, 32.4 % of the 8 × 4 core, timing met at every corner · v0.7.3 buffers add about 6,400 cells (layout pending)",16,C["muted"],anchor="start")
 parts=[("Chain A",5907,C["rx"]),("CRC A",846,"#0E5A55"),("Codec A",1597,C["cd"]),("Host FIFO A",319,C["tx"]),("Chain B",5907,"#3E9C95"),("CRC B",846,"#2C7A74"),("Codec B",1597,"#6F8FC0"),("Host FIFO B",319,"#D98A5C"),
        ("Control unit",961,C["cf"]),("UART RX",434,"#9A90D0"),("Return path",324,C["gold"]),("Repair + clock tree",6924,"#B9C4C1")]
 x0,y0,wt=60,1826,2680; total=26069/0.324242  # cells that would fill the 8 x 4 core at the routed density

@@ -14,8 +14,8 @@
 module protocol_emulator #(
 	parameter int RATIO_WIDTH = 16,
 	parameter int blocks = 7,
-	parameter int buffer_depth = 16,
-	parameter int host_depth = 8
+	parameter int buffer_depth = 64,
+	parameter int host_depth = 32
 ) (
 	input logic clk,
 	input logic rst_n,

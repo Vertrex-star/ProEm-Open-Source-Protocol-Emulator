@@ -29,9 +29,9 @@
 \rhead{\small Verification report}
 \cfoot{\small\thepage}
 
-\title{ProEm: Verification Report\\\large ISA v0.7.2, second edition}
+\title{ProEm: Verification Report\\\large ISA v0.7.3, second edition}
 \author{Paul Vincent Bezzina}
-\date{26 November 2026}
+\date{26 November 2026, revised 4 December 2026}
 
 \begin{document}
 \maketitle
@@ -41,6 +41,8 @@
 The first edition of this report (17 October) signed off v0.7.1: lint, synthesis, place and route at three corners, gate-level simulation, a second simulator, sigrok, coverage and six formal proofs. Two bugs came out of it, both fixed. This edition widens the formal side. Ten more proofs cover every block that had none: the host UART receiver, the control unit, the return path, the entry dispatcher together with the frame buffer, and every counter of the frame chain. Fifteen of the sixteen proofs are now also put through mutation testing: small faults are planted in the RTL, one at a time, and the proof must catch each one that changes behaviour. That turns ``the proof passes'' into a number for how much it can be trusted. No RTL logic was changed and the layout is untouched; the only change under \sig{src/} is a one- or two-sentence description in each file header. No new bug was found in the logic. Seven observations are flagged in Section~\ref{sec:flags} for a decision, none of which affects a standard in the guide; one of them, about rewriting \sig{LINK} while the return link is busy, was found by mutation testing of an existing proof. The results of the first edition are kept in Part~\ref{part:signoff}.
 
 \textbf{Revised for v0.7.2.} Following these findings, v0.7.2 fixes five of the seven in the RTL; the other two need no change (Section~\ref{sec:fixes}). Every proof was re-run on v0.7.2, the UART transmitter's proof now lets the divider change on any clock, the receiver is proved from 1 clock per bit, and the full pin-level regression passes, with two new checks. The project now uses 8 $\times$ 4 tiles. The \sig{gds} workflow built that layout on 27 November, and rebuilt it the same day after the host UART moved to the Tiny Tapeout UART pins: 26,069 cells at 32.4\,\% utilisation, timing met at every corner with 4.76\,ns of setup slack at the slow corner, DRC, antenna and LVS clean, and the gate-level tests pass on it (figures in \sig{gds/README.md}). The place-and-route results in Part~\ref{part:signoff} are those of v0.7.1 at 6 $\times$ 4.
+
+\textbf{Revised for v0.7.3.} v0.7.3 deepens the buffers (64-entry frame buffer, 32-entry host FIFO, per channel) and adds full SWD and JTAG hosts built from existing instructions, each with a pin-level test against a target model. The FIFO proofs now also run at depth 8 and at the chip's own depths, the full regression passes, and the timing cost of the deeper buffers is estimated in Section~\ref{sec:v073}. The v0.7.3 layout has not been built yet: the layout figures above are for v0.7.2. Section~\ref{sec:ai} states how AI tools were used and how their output was checked.
 \end{abstract}
 
 \section{Summary}
@@ -58,10 +60,51 @@ Gate level & cocotb suite on the v0.7.2 RTL (6/6); the gate-level run on the 8 $
 Mutation testing & 211 planted faults over fifteen proofs, 186 of 203 behaviour-changing ones killed, every survivor reviewed (\sig{scripts/mutate.py}, Section~\ref{sec:mutation}; the CRC unit not completed) & 91.6\,\% killed \\
 Regression & Full \sig{scripts/run.sh} and lint on v0.7.2, with auto-baud at 1 clock per bit and the new \sig{cmd\_error} checks added & \pass \\
 Findings & Seven observations (Section~\ref{sec:flags}); five fixed in v0.7.2, two need no change & \fixed \\
-Layout & 8 $\times$ 4 tiles, built by the \sig{gds} workflow: timing met at all three corners (4.76\,ns slow-corner setup slack), DRC, antenna and LVS clean, gate-level tests pass; rebuilt after the host UART moved to the Tiny Tapeout UART pins & \pass \\
+Layout & 8 $\times$ 4 tiles, built by the \sig{gds} workflow: timing met at all three corners (4.76\,ns slow-corner setup slack), DRC, antenna and LVS clean, gate-level tests pass; rebuilt after the host UART moved to the Tiny Tapeout UART pins & \pass{} v0.7.2 \\
+v0.7.3 RTL & Deeper buffers: frame buffer 16 to 64 entries, host FIFO 8 to 32; the frame chain's in-flight counters now sized from the depth, after the regression caught an overflow (Section~\ref{sec:v073}) & changed \\
+FIFO proofs & \sig{host\_fifo} and \sig{frame\_buffer}: every property by PDR at depths 4 and 8; occupancy, commit point and flags by k-induction at 32 and 64 & \pass{} \\
+SWD, JTAG & \sig{t\_swd} (11 checks) and \sig{t\_jtag} (7 checks) against target models, four clock rates each & \pass{} \\
+v0.7.3 layout & Needs a new \sig{gds} run; synthesis and timing estimates in Section~\ref{sec:v073} & pending \\
 \bottomrule
 \end{tabularx}
 \end{center}
+
+\section{v0.7.3: debug ports and deeper buffers}\label{sec:v073}
+
+\subsection{SWD and JTAG from existing instructions}
+
+Neither debug port was a design target, and the RTL has no logic for either. Both were written as programs after v0.7.2 was frozen, and each is tested at the pins against a model written from the standard, not from ProEm.
+
+\paragraph{SWD.} Chain A generates SWCLK and shares SWDIO with an ADIv5 debug-port model that samples and drives on the rising edge, push-pull, and counts every clock on which both sides drive SWDIO. The test switches the port from JTAG to SWD, checks that a request before DPIDR after a reset gets no answer, reads DPIDR, writes ABORT and CTRL/STAT, reads back the power-up acknowledges, and checks WAIT, FAULT and a write with bad parity. It passes at SWCLK 100\,kHz, 1\,MHz, 5\,MHz and 6.25\,MHz with no clash. Writing it exposed three things a host must do, now in the standards guide: read two bits before the acknowledge (the chip samples just before its own rising edge, so it sees each bit one clock late, and two bits make its clock count match the target's); send \sig{HALT} after WAIT or FAULT on a write to drop the unused data; and wait for \sig{SELECT\_A} before reconfiguring, because the status can reach the host while the last bits are still leaving the pin. One more pitfall: a one-off frame sent with plain \sig{RUN} restarts whenever data is waiting, so such frames use \sig{RUN WRITE}.
+
+\paragraph{JTAG.} Chain A generates TCK and sends TMS; chain B, clocked by TCK, either sends TDI or samples TDO with TDI held at 1. Against an IEEE 1149.1 TAP model the test resets the TAP, reads IDCODE, selects a user register with an IR scan, writes a 32-bit value and reads it back, and checks BYPASS, at TCK 250\,kHz, 1\,MHz, 5\,MHz and 6.25\,MHz. A scan that sends arbitrary TDI and captures TDO in the same pass needs three streams and is not possible; it is stated as a limit.
+
+\subsection{Deeper buffers}
+
+v0.7.2 used a third of the 8 $\times$ 4 core, and the return link was the main limit: a minimum-size 10BASE-T frame overflowed the 16-entry frame buffer. v0.7.3 raises the frame buffer to 64 entries and the host FIFO to 32, per channel. Both are parameters of the same RTL, so the change is two numbers in \sig{protocol\_emulator.sv} and the matching defaults below it.
+
+\paragraph{What it buys.} At 50\,MHz with the return link at 4 clocks per bit, a 10BASE-T frame comes back whole up to 120 bytes (32 before) and a 1,518-byte frame keeps 53\,\% of its bytes; longer frames still report the overflow. \sig{t\_ethernet} now checks a 64-byte frame returned whole and a 300-byte frame's overflow; \sig{t\_control} checks that 32 \sig{DATA} entries fit and the 33rd is dropped.
+
+\paragraph{A width the depth had hidden.} With the deeper buffer the regression failed once: NMEA 0183 transmit at 4800\,baud came out garbled. The frame chain counts the wire entries in flight in two counters, \sig{outstanding} (accepted but not yet sent, which drives \sig{line\_free}) and \sig{queued} (accepted but not yet taken by the codec, which gates the CRC and reply tail). Both were 5 bits wide, enough for a 16-entry buffer; a slow UART with 32 entries waiting overflowed them, \sig{line\_free} went true early and the frames ran into each other. Their width now follows the buffer depth ($\lceil\log_2(\mathit{depth}+16)\rceil + 1$ bits, 8 at 64 entries), and the test passes. The frame chain has no formal proof as a whole (Section~\ref{sec:limits}), so this was caught by the pin-level suite, as that section expects of the integration; a bounded proof of the frame chain with an assertion on these counters is the natural next step.
+
+\paragraph{Proofs.} The FIFO harnesses are now parametric. PDR proves every property, including that data leaves in order and survives commit and rollback, at depths 4 and 8 (18\,s and 59\,s). At the chip's depths, 32 and 64, PDR on the data-tracking harness had not finished after 15 minutes, so a k-induction task proves occupancy, the commit point and the flags there, tied to the RTL's pointers by peeked invariants; a planted wrong assertion makes it fail, so it is not vacuous. That data order holds at 32 and 64 rests on the code being the same at every depth and on the full regression.
+
+\paragraph{Timing.} The buffers are flip-flops, and only their read multiplexers (16 to 64 inputs) and the pointer decode grow. Both outputs were already registered, so the longer multiplexer stays between two flip-flops. Synthesised with the \sig{synth\_ihp.sh} flow at the slow corner (1.08\,V, 125\,$^\circ$C), fanout buffered with OpenROAD and timed with OpenSTA without wires:
+
+\begin{center}\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Frame buffer / host FIFO entries & 16 / 8 & 32 / 16 & 64 / 32 \\
+\midrule
+Cells & 18,174 & 20,320 & 24,557 \\
+Cell area ($\mu$m$^2$) & 310,031 & 362,322 & 467,386 \\
+Expected utilisation after routing & 32.4\,\% (measured) & about 38\,\% & about 49\,\% \\
+Worst register-to-register path & 8.47\,ns & -- & 8.89\,ns \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Timed on their own, the frame buffer's longest path grows from 2.5 to 2.9\,ns and the host FIFO's from 2.7 to 3.3\,ns. Without fanout buffering a pointer bit drives up to 215 multiplexer inputs, so the flow's buffering matters here. Wires add delay to every path after routing, and v0.7.2 had 4.76\,ns of slack at the slow corner, so positive slack is expected; it is not claimed until the \sig{gds} workflow has been run on v0.7.3. If it falls short, the read multiplexer can be split into a registered 16-way stage and a 4-way stage (one clock of latency, with the FIFO proofs re-run), or the frame buffers moved into an IHP SRAM macro. About 1,800 more flip-flops also mean a larger clock tree, more hold buffers, and an estimated 13 to 15\,mW typical instead of 10.5\,mW.
 
 \section{Why more formal, and why this method}
 
@@ -242,7 +285,7 @@ The fixed transmitter also removes the one assumption in Table~\ref{tab:assume} 
 \item \textbf{The integration.} \sig{frame\_chain}, \sig{emulator\_channel} and \sig{protocol\_emulator} are not proved as a whole: their state space, two channels with sixteen-entry buffers and 16-bit counters, is far beyond an unbounded proof. They are covered by the pin-level suite, the randomised programs, sigrok and 98.7\,\% line coverage. Several assumptions in Table~\ref{tab:assume} rest on reading the frame chain and are the natural next step: a bounded proof of the frame chain with these assumptions turned into assertions.
 \item \textbf{MAIN's acknowledge, wait-for-END and follow modes.} The MAIN proof ties \sig{ACK}, \sig{WE} and \sig{DIR} = follow off; it covers plain read and write frames. The I\textsuperscript{2}C acknowledge, the 10BASE-T and USB frames that end on END, and follow are checked at the pins only. Mutation testing shows it: two of the MAIN faults left unresolved sit in the acknowledge path.
 \item \textbf{The line codec's bit timing.} The line codec proof covers entry accounting and the output enables, not when each bit goes out or where it is sampled. That is checked at the pins by every standards test.
-\item \textbf{Size.} The FIFOs and buffers are proved at 4 entries, the UARTs on a 4-bit ratio, the CRC unit and branch unit at the chip's widths. The logic of each is the same at any size; that is argued, not proved.
+\item \textbf{Size.} The FIFOs and buffers are proved in full at 4 and 8 entries, and their occupancy and flags at the chip's 32 and 64; the UARTs on a 4-bit ratio; the CRC unit and branch unit at the chip's widths. That data order holds at 32 and 64 entries is argued from the identical code, not proved.
 \item \textbf{The tools.} A proof is only as sound as Yosys, SymbiYosys, ABC and yices. Two solvers (PDR and k-induction with yices) are used, and every proof also has a cover task that must produce a real trace, so a tool that proved everything would show up. The proofs here were run on Yosys 0.33 with the matching SymbiYosys; the GitHub workflow uses the current OSS CAD Suite. The k-induction harnesses were also run on Yosys 0.71 (\sig{yowasp}) and pass.
 \item \textbf{The gates.} Every proof is on the RTL. The netlist is checked by gate-level simulation of the cocotb suite and by LVS, not by an equivalence proof.
 \end{itemize}
@@ -250,7 +293,7 @@ The fixed transmitter also removes the one assumption in Table~\ref{tab:assume} 
 \section{Running it}
 
 \begin{lstlisting}
-bash scripts/formal.sh                  # 16 proofs, prove and cover
+bash scripts/formal.sh                  # 16 proofs: prove, cover, FIFOs also at 8 and 32/64
 FORMAL_DEEP=1 bash scripts/formal.sh    # also the two long tasks
 cd formal && sby -f main_counter.sby    # one proof, all its tasks
 python3 scripts/mutate.py               # mutation testing, every proof (hours)
@@ -258,6 +301,12 @@ python3 scripts/mutate.py watchdog -n 8 # one proof, 8 faults; see build/mutate/
 \end{lstlisting}
 
 A failing proof leaves a counterexample in \sig{formal/<name>\_prove/engine\_0/trace.vcd}; a surviving mutation leaves its \sig{.sby} and trace in \sig{build/mutate/<name>/}.
+
+\section{Use of AI tools}\label{sec:ai}
+
+The challenge asks for AI use to be documented. ProEm's architecture, instruction set and RTL were designed and written by the authors. From this second verification round onwards, Anthropic's Claude was used as an assistant: for the ten new formal harnesses, the mutation-testing script and this report; for finding the seven issues of Section~\ref{sec:flags} and proposing the v0.7.2 fixes; for the Lean 4 proofs in \sig{lean/}; for the move to 8 $\times$ 4 tiles, the Tiny Tapeout UART pins and the v0.7.3 buffer sizes with their timing estimates; for the SWD and JTAG programs and tests; and for documentation.
+
+None of that is taken on trust, and the method of this report is what checks it. Every RTL change is covered by a formal proof and by the pin-level suite. Every proof harness is put through mutation testing, so a harness that passes without checking anything is caught, and every proof has a cover task that must produce a real trace. The Lean proofs are checked by Lean's kernel. The layout comes only from the official Tiny Tapeout flow on GitHub. Every change was reviewed by the lead author before it was committed.
 
 \part{Sign-off of v0.7.1 (first edition)}\label{part:signoff}
 
