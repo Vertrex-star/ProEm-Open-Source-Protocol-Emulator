@@ -58,7 +58,7 @@ All proofs & Sixteen proofs, prove and cover tasks (\sig{scripts/formal.sh}) & \
 Long tasks & \sig{uart\_rx} over ratios 1 to 7, and the return path decoded at the serial pin (\sig{FORMAL\_DEEP=1}), on v0.7.2 & \pass{} \\
 Gate level & cocotb suite on the v0.7.2 RTL (6/6); the gate-level run on the 8 $\times$ 4 netlist is the \sig{gl\_test} job & \pass{} RTL \\
 Mutation testing & 211 planted faults over fifteen proofs, 186 of 203 behaviour-changing ones killed, every survivor reviewed (\sig{scripts/mutate.py}, Section~\ref{sec:mutation}; the CRC unit not completed) & 91.6\,\% killed \\
-Regression & Full \sig{scripts/run.sh} and lint on v0.7.2, with auto-baud at 1 clock per bit and the new \sig{cmd\_error} checks added & \pass \\
+Regression & Full \sig{scripts/run.sh} and lint on v0.7.2, and again on v0.7.3 (35 test groups, cocotb 6/6), with auto-baud at 1 clock per bit and the new \sig{cmd\_error} checks added & \pass \\
 Findings & Seven observations (Section~\ref{sec:flags}); five fixed in v0.7.2, two need no change & \fixed \\
 Layout & 8 $\times$ 4 tiles, built by the \sig{gds} workflow: timing met at all three corners (4.76\,ns slow-corner setup slack), DRC, antenna and LVS clean, gate-level tests pass; rebuilt after the host UART moved to the Tiny Tapeout UART pins & \pass{} v0.7.2 \\
 v0.7.3 RTL & Deeper buffers: frame buffer 16 to 64 entries, host FIFO 8 to 32; the frame chain's in-flight counters now sized from the depth, after the regression caught an overflow (Section~\ref{sec:v073}) & changed \\

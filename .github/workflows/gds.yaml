@@ -8,10 +8,15 @@
 
 name: gds
 
-# Manual only: the full build takes about two hours of Actions time, so it no longer runs on every push.
-# Run it from the Actions tab (gds, Run workflow) before submitting: Tiny Tapeout needs a passing run on
-# the commit that is submitted.
+# Runs when the hardware changes (RTL, Tiny Tapeout config or info.yaml), and by hand from the Actions tab
+# (gds, Run workflow). Documentation and test changes do not trigger it, which saves about two hours of
+# Actions time per push. Tiny Tapeout needs a passing run on the commit that is submitted.
 on:
+  push:
+    paths:
+      - 'src/**'
+      - 'info.yaml'
+      - '.github/workflows/gds.yaml'
   workflow_dispatch:
 
 jobs:
