@@ -13,7 +13,7 @@ RTL=$(grep -v '^//' src/files.f | tr '\n' ' ')
 YOSYS=${YOSYS:-$(command -v yosys || command -v yowasp-yosys)}
 SIMYOSYS=${SIMYOSYS:-$(command -v yowasp-yosys || echo $YOSYS)}
 RT=${CXXRTL_RUNTIME:-$(python3 -c "import yowasp_yosys,os;print(os.path.join(os.path.dirname(yowasp_yosys.__file__),'share/include/backends/cxxrtl/runtime'))" 2>/dev/null || echo "$($YOSYS-config --datdir)/include/backends/cxxrtl/runtime")}
-TESTS="t_control t_uart t_spi t_i2c t_ps2 t_ethernet t_manchester t_usb t_random t_i2c_target t_branch t_stream t_random_branch t_crc t_standards t_modes"
+TESTS="t_control t_uart t_spi t_i2c t_ps2 t_ethernet t_manchester t_usb t_random t_i2c_target t_branch t_stream t_random_branch t_crc t_standards t_modes t_swd t_jtag"
 mkdir -p build
 $SIMYOSYS -q -p "read_verilog -sv $RTL; hierarchy -check -top protocol_emulator; proc; flatten; memory -nomap; opt; write_cxxrtl build/emu_sim.h" 2>&1 | grep -v "Replacing memory\|feedback" || true
 for t in $TESTS; do g++ -std=c++14 -O2 -I"$RT" -Ibuild sim/$t.cpp -o build/$t; done
@@ -49,6 +49,10 @@ echo "== 16 more standards: RS-485, MIDI, NMEA 0183, PROFIBUS, Modbus, DMX512, L
 ./build/t_standards
 echo "== SPI controller in all four modes (half period 3 and 6 clocks), both BRANCH rules, NOP"
 for d in 3 6; do ./build/t_modes $d; done
+echo "== SWD host: JTAG-to-SWD switch, DPIDR, power-up handshake, WAIT, FAULT, parity (SWCLK 6.25, 5 and 1 MHz, 100 kHz)"
+for h in 4 5 25 250; do ./build/t_swd $h; done
+echo "== JTAG host on both chains: reset, IDCODE, IR and DR scans, read-back, BYPASS (TCK 6.25, 5 and 1 MHz, 250 kHz)"
+for h in 4 5 25 100; do ./build/t_jtag $h; done
 if [ -n "$SKIP_SYNTH" ]; then exit 0; fi
 for top in frame_chain line_codec protocol_emulator; do
   if [ -n "$LIBERTY" ]; then

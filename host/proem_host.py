@@ -35,8 +35,16 @@ def run(ch, mode=0):
     return [_op(7, ch, mode)]
 
 
+def halt(ch):
+    return [_op(8, ch)]
+
+
 def clear(ch):
     return [_op(9, ch)]
+
+
+def wdog(ch, limit):
+    return [_op(5, ch), (limit >> 8) & 0xFF, limit & 0xFF]
 
 
 def line(ch, code, pin_a, stuff=0, pin_b=0, inv=0, sany=0, boundary=0):
@@ -129,3 +137,115 @@ def decode_return(stream):
             else:
                 events.append(("data", ch, length, value))
     return events
+
+
+# -----------------------------------------------------------------------------
+# Serial Wire Debug host on chain A (tested in sim/t_swd.cpp). Pins: SWDIO on uio[0], SWCLK on uio[2] (read back on
+# pin 2). Only existing instructions are used. After a frame, wait until SELECT_A (uo_out[6]) is high again before CLEAR or reconfiguring, because the status can arrive while the last
+# bits are still leaving the pin.
+# -----------------------------------------------------------------------------
+KEEP, GO_READ, GO_WRITE, ABORT = 0, 1, 2, 3
+
+
+def _bytes_to_data(ch, values):
+    out_bytes = []
+    for v in values:
+        out_bytes += data(ch, 8, v)
+    return out_bytes
+
+
+def swd_setup(half=5, limit=4000):
+    """Chain A as SWD host: SWCLK generated at 50 MHz / (2 * half), SWDIO push-pull, released for read bits."""
+    return clear(0) + order(0, 0) + line(0, 0, 0) + clock(0, GENERATE, half, pin=2) + out(0, 1) + wdog(0, limit)
+
+
+def swd_raw(values):
+    """One frame of raw bits, LSB first (line reset, switch sequence, idle cycles). RUN WRITE, so it runs once."""
+    prog = start(0, values[0], 8, 0, 1)
+    if len(values) > 1:
+        prog += main(0, 8 * (len(values) - 1), 1) + _bytes_to_data(0, values[1:])
+    return prog + run(0, 2)
+
+
+def swd_switch_frames():
+    """JTAG-to-SWD: 56 ones, 0xE79E, 56 ones (line reset), then idle. Send each frame, waiting for its status."""
+    return [swd_raw([0xFF] * 7 + [0x9E]), swd_raw([0xE7] + [0xFF] * 7), swd_setup() + swd_raw([0x00, 0x00])]
+
+
+def swd_line_reset_frames():
+    """A line reset after an unanswered request: at least 50 ones, then idle cycles."""
+    return [swd_setup() + swd_raw([0xFF] * 7), swd_raw([0x00, 0x00])]
+
+
+def swd_transaction_config():
+    """Loaded once after the switch or a line reset. The target changes SWDIO on the rising edge and the chip samples
+    just before its own rising edge, so two bits are read before the acknowledge: request, then 2 + 3 + 33 clocks,
+    which is exactly a read (turnaround, ACK, data, parity, turnaround) or a write (turnaround, ACK, turnaround, data,
+    parity). Only ACK OK (001) lets the frame continue."""
+    return (hdr(0, 1, 0, 2, 0, 0, any_value=1) + hdr(0, 2, 0, 3, 1, 0, any_value=1)
+            + branch(0, 0, KEEP, ABORT, 0, 2, 0x07, 0x01) + main(0, 33, 2))
+
+
+def swd_request(ap, rnw, addr):
+    par = ap ^ rnw ^ (addr & 1) ^ (addr >> 1)
+    return 1 | (ap << 1) | (rnw << 2) | ((addr & 1) << 3) | ((addr >> 1) << 4) | (par << 5) | (1 << 7)
+
+
+def swd_read(ap, addr):
+    """Returns ACK as a 3-bit entry, then 32 data bits and parity (4 x 8 + 1), then the status."""
+    return start(0, swd_request(ap, 1, addr), 8, 0, 1) + run(0, 1)
+
+
+def swd_write(ap, addr, value):
+    """Returns the ACK entry and the status. On WAIT or FAULT send halt(0) to drop the unused DATA entries."""
+    par = bin(value & 0xFFFFFFFF).count("1") & 1
+    return (start(0, swd_request(ap, 0, addr), 8, 0, 1)
+            + _bytes_to_data(0, [(value >> s) & 0xFF for s in (0, 8, 16, 24)]) + data(0, 1, par) + run(0, 2))
+
+
+# -----------------------------------------------------------------------------
+# JTAG host on both chains (tested in sim/t_jtag.cpp). Pins: TMS uio[0] (A data), TCK uio[2] (A clock), TDI uio[3]
+# (B data), TDO on uio[6]. Chain A clocks TMS; chain B, clocked by TCK, sends TDI (write scans) or reads TDO while
+# holding TDI at 1 (read scans). One scan cannot both send arbitrary TDI and capture TDO.
+# -----------------------------------------------------------------------------
+def _bits_to_data(ch, bits):
+    prog = []
+    for i in range(0, len(bits), 8):
+        chunk = bits[i:i + 8]
+        prog += data(ch, len(chunk), sum(b << k for k, b in enumerate(chunk)))
+    return prog
+
+
+def jtag_setup(half=5, limit=60000):
+    return clear(0) + order(0, 0) + line(0, 0, 0) + clock(0, GENERATE, half, pin=2) + out(0, 3, idle=1) + wdog(0, limit)
+
+
+def jtag_tms(tms):
+    """Chain A frame: TCK runs for len(tms) cycles carrying the TMS bits."""
+    return start(0, tms[0], 1, 0, 1) + main(0, len(tms) - 1, 1) + _bits_to_data(0, tms[1:]) + run(0, 2)
+
+
+def jtag_tdi_sender(tdi, limit=60000):
+    """Chain B sends one TDI bit per TCK cycle (load before jtag_tms)."""
+    return (clear(1) + order(1, 0) + line(1, 0, 3) + clock(1, SYNC, 0, pin=2) + out(1, 3, idle=1) + wdog(1, limit)
+            + start(1, tdi[0], 1, 0, 1) + main(1, len(tdi) - 1, 1) + _bits_to_data(1, tdi[1:]) + run(1, 2))
+
+
+def jtag_tdo_reader(cycles, limit=60000):
+    """Chain B samples TDO on every TCK rising edge of the next scan, holding TDI at 1 (load before jtag_tms)."""
+    return (clear(1) + order(1, 0) + line(1, 0, 6) + clock(1, SYNC, 0, pin=2) + out(1, 3, idle=1) + wdog(1, limit)
+            + start(1, 0, 0, 0, 0, pin=2) + main(1, cycles, 0, pin=6) + run(1, 0))
+
+
+def jtag_reset():
+    return [1, 1, 1, 1, 1, 0]
+
+
+def jtag_dr_tms(n):
+    """From Run-Test/Idle: shift n DR bits (first shift is cycle 3) and return to Run-Test/Idle."""
+    return [1, 0, 0] + [0] * (n - 1) + [1, 1, 0]
+
+
+def jtag_ir_tms(n):
+    """From Run-Test/Idle: shift n IR bits (first shift is cycle 4) and return to Run-Test/Idle."""
+    return [1, 1, 0, 0] + [0] * (n - 1) + [1, 1, 0]

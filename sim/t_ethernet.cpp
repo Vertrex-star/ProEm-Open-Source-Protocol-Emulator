@@ -33,8 +33,13 @@ int main(int argc,char**argv){ int mhz=argc>1?atoi(argv[1]):50; tclk=1000.0/mhz;
     else { other++; if(got[0].empty() && status[0]==std::vector<unsigned>({2})) rejected++; } }
   char d[128]; snprintf(d,sizeof d," %d MHz, %d clocks/bit: %d/%d broadcast intact (CRC checked), %d/%d others rejected",mhz,div,good,sent_b,rejected,other);
   ok&=report("10BASE-T receive, Manchester decoded on chip",good==sent_b&&rejected==other,d);
-  std::vector<uint8_t> big(6,0xFF); for(int i=0;i<58;i++) big.push_back(i); std::vector<uint8_t> w(7,0x55); w.push_back(0xD5); w.insert(w.end(),big.begin(),big.end());
-  clear_results(); send_frame(w); wait_return();
-  printf("    big frame: %zu entries returned of %zu\n",got[0].size(),big.size());
-  ok&=report("64-byte frame: return link too slow, overflow reported",status[0].size()==1&&(status[0][0]&0x10)&&(status[0][0]&1),std::string(" status")+showst(status[0]));
+  // v0.7.3: the 64-entry frame buffer absorbs a minimum-size frame (the return link drains about one entry for every
+  // two that arrive, so the backlog peaks near half the frame); a much longer frame still overflows, and says so.
+  auto frame_of=[&](int n){ std::vector<uint8_t> f(6,0xFF); for(int i=0;i<n-6;i++) f.push_back(i&0xFF); return f; };
+  auto run_frame=[&](const std::vector<uint8_t>&f){ std::vector<uint8_t> w(7,0x55); w.push_back(0xD5); w.insert(w.end(),f.begin(),f.end()); clear_results(); send_frame(w); wait_return(); };
+  { std::vector<uint8_t> f=frame_of(64); run_frame(f); std::vector<uint8_t> rx; for(auto&e:got[0]) rx.push_back(e.second);
+    ok&=report("64-byte frame: every byte returned, no overflow",rx==f&&status[0]==std::vector<unsigned>({1}),std::string(" ")+std::to_string(got[0].size())+" entries, status"+showst(status[0])); }
+  { std::vector<uint8_t> f=frame_of(300); run_frame(f);
+    printf("    300-byte frame: %zu entries returned of %zu\n",got[0].size(),f.size());
+    ok&=report("300-byte frame: return link too slow, overflow reported",status[0].size()==1&&(status[0][0]&0x10)&&(status[0][0]&1),std::string(" status")+showst(status[0])); }
   printf(ok?"ALL PASS\n":"FAILED\n"); return !ok; }

@@ -63,9 +63,11 @@ python3 scripts/mutate.py header_counter  # one proof; results in build/mutate/h
 
 ## Size
 
-The proofs use small parameters (4-entry buffers, 4-bit UART ratios). The logic does not depend on
-the size, so this covers the same behaviour as the chip's 16-entry buffers. The counters in the
-frame chain are proved at the chip's own widths.
+The proofs use small parameters (4-bit UART ratios, 4-entry buffers). The two FIFOs are also
+proved at the chip's own size: `host_fifo` and `frame_buffer` have a `prove_8` task (every property,
+PDR, depth 8) and a `prove_chip` task (k-induction at depth 32 and 64: occupancy, commit point and
+flags, tied to the RTL's pointers). Data order at 32 and 64 entries rests on the code being the same
+at every depth. The counters in the frame chain are proved at the chip's own widths.
 
 ## Running
 

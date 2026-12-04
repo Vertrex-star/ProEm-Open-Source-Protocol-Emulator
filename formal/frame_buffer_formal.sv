@@ -11,7 +11,9 @@
 // entries and reads only ever see committed ones. A tracked entry shows values come out unchanged and in order.
 // =============================================================================
 
-module frame_buffer_formal (
+module frame_buffer_formal #(
+	parameter int DEPTH = 4
+) (
 	input logic clk,
 	input logic rst_n,
 	input logic wr_en,
@@ -23,7 +25,8 @@ module frame_buffer_formal (
 	input logic pick
 );
 
-localparam int DEPTH = 4;
+// Counter width for any DEPTH (the .sby file proves depth 4 and the depth the chip uses).
+localparam int CW = $clog2(DEPTH) + 2;
 
 logic full;
 logic almost_full;
@@ -49,15 +52,21 @@ frame_buffer #(
 );
 
 logic started;
-logic [3:0] total;
-logic [3:0] committed;
-logic [3:0] totalNext;
+logic [CW-1:0] total;
+logic [CW-1:0] committed;
+logic [CW-1:0] totalNext;
 logic tracking;
 logic [3:0] trackedValue;
-logic [3:0] trackedPos;
+logic [CW-1:0] trackedPos;
 logic checkRead;
 logic wrFire;
 logic rdFire;
+// Pointers and occupancy of the buffer (set by connect -set in the prove_chip task only).
+localparam int PW = $clog2(DEPTH) + 1;
+logic [PW-1:0] peek_wr;
+logic [PW-1:0] peek_cm;
+logic [PW-1:0] peek_rd;
+logic [PW-1:0] peek_used;
 
 assign wrFire = wr_en && !full && !rollback;
 assign rdFire = rd_en && !empty;
@@ -113,12 +122,20 @@ always_comb begin
 		assert (full == (total == DEPTH));
 		assert (almost_full == (total >= DEPTH - 1));
 		assert (empty == (committed == 0));
+`ifdef CHIP_DEPTH
+		// prove_chip (k-induction at the chip's depth): occupancy, commit point and flags, tied to the pointers.
+		// Data order and rollback of the data are proved by the depth-4 PDR task; the code is the same for every depth.
+		assert (total == CW'(PW'(peek_wr - peek_rd)));
+		assert (committed == CW'(PW'(peek_cm - peek_rd)));
+		assert (CW'(peek_used) == total);
+`else
 		if (tracking) begin
 			assert (trackedPos < total);
 		end
 		if (checkRead) begin
 			assert (dout == trackedValue);
 		end
+`endif
 	end
 end
 

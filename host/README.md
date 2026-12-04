@@ -27,7 +27,7 @@ The pins are logic level. USB, CAN, RS-485 and Ethernet need the usual transceiv
 2. **Program a channel.** Instructions set the line coding, the clock, how the pins are driven,
    and the shape of a frame (START, up to six headers, MAIN, END). These settings stay until they
    are rewritten, `CLEAR` is sent, or the chip is reset.
-3. **Queue payload** with `DATA` (1 to 8 bits per entry; the host FIFO holds 8 entries per channel).
+3. **Queue payload** with `DATA` (1 to 8 bits per entry; the host FIFO holds 32 entries per channel, 8 before v0.7.3).
 4. **Start** with `RUN`. Plain `RUN` also starts a new frame whenever payload is waiting, which is
    what a transmit stream needs; `RUN READ` and `RUN WRITE` run one transaction each.
 5. **Read the replies** on `uo[4]`: every message is two bytes.
@@ -84,9 +84,20 @@ The same pattern covers every standard: fixed parts of a frame (addresses, comma
 patterns) go in START and the headers, the payload goes through `DATA`, and the ending comes from
 `OUT` (I2C STOP, USB end of packet, chip select).
 The ISA document lists complete programs for SPI, I2C (controller and target), USB low speed,
-10BASE-T receive, PS/2, SWD-style and CAN-style arbitration.
+10BASE-T receive, PS/2, SWD, JTAG and CAN-style arbitration.
 [docs/standards_guide.pdf](../docs/standards_guide.pdf) gives tested programs for sixteen more
-standards, from RS-485 and Modbus RTU to DALI, CAN 2.0B and RC5 infrared.
+standards, from RS-485 and Modbus RTU to DALI, CAN 2.0B and RC5 infrared, and for SWD and JTAG.
+
+## SWD and JTAG
+
+`swd_setup()`, `swd_switch_frames()`, `swd_transaction_config()`, `swd_read()` and `swd_write()`
+build a full SWD host on channel A (SWDIO on `uio[0]`, SWCLK on `uio[2]`). `jtag_setup()`,
+`jtag_tms()`, `jtag_tdi_sender()` and `jtag_tdo_reader()` build a JTAG host on both channels (TMS
+`uio[0]`, TCK `uio[2]`, TDI `uio[3]`, TDO `uio[6]`), with `jtag_reset()`, `jtag_dr_tms()` and
+`jtag_ir_tms()` for the TMS sequences. Send each frame, then wait for its status and for
+`SELECT_A` (`uo[6]`) to go inactive before reconfiguring the channel. The exact sequences, and why
+the SWD acknowledge is read after two turnaround bits, are in the standards guide; `sim/t_swd.cpp`
+and `sim/t_jtag.cpp` run them against target models.
 
 ## CRC and reply
 
