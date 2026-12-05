@@ -35,7 +35,7 @@
 
 \title{ProEm: The Line Codec\\\large \sig{src/core/line\_codec.sv}}
 \author{Paul Vincent Bezzina}
-\date{17 October 2026}
+\date{17 October 2026, revised 5 December 2026}
 
 \begin{document}
 \maketitle
@@ -212,10 +212,12 @@ For a timed, non-Manchester line, \sig{rxCount} is a counter that measures posit
 on any edge of lineA       rxCount <= 1         (re-centre)
 else if rxCount >= div-1   rxCount <= 0         (next bit boundary)
 else                       rxCount <= rxCount + 1
-strobe = (rxCount == half)                      (sample in the middle)
+strobe = (rxCount == half) && !aEdge           (sample in the middle, never on an edge)
 \end{lstlisting}
 
 An edge always marks a bit boundary, so the timer restarts there, and the sample is taken half a bit later. Between edges (a run of equal bits) the timer free-runs one bit per \sig{div} clocks. This is the same trick a UART receiver uses, applied to every bit instead of only the start bit, so the receiver follows a sender whose clock is a few percent off for as long as edges keep coming. Bit stuffing exists precisely to guarantee those edges.
+
+\paragraph{No sample on an edge clock (v0.7.4).} While the line is idle the timer free-runs, so a start edge can arrive on the very clock the count reaches \sig{half}. Before v0.7.4 the strobe fired on that clock too: START saw the new low level at the edge, the edge restarted the timer, and half a bit later the same start bit was sampled again as the first data bit, shifting the whole frame by one bit. The chance was one in \sig{div} per frame start, and only NRZ lines with an ASYNC or RECOVER clock were affected (UART, LIN, DMX and the like; Manchester lines use the separate path below). The \sig{!aEdge} term removes the extra sample, so the first sample is always half a bit after the edge. The \sig{sample} task in \sig{formal/line\_codec.sby} proves that such a line is sampled exactly once in the middle of every bit cell after an edge, for any \sig{div}, and \sig{t\_uart} starts a byte at every phase of the timer.
 
 \begin{center}
 \begin{tikztimingtable}[timing/slope=0.1,xscale=0.62,yscale=1.1]
