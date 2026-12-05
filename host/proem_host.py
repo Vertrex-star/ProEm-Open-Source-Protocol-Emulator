@@ -4,7 +4,8 @@
 # Type: Host library (builds ISA instruction bytes for the host link)
 # Author: Paul Vincent Bezzina
 # Language: Python
-# Description:
+# Description: Builds the instruction bytes of the ISA, decodes the results, and frames both for either host link (the UART
+# pins, or quad SPI from v0.7.4). Also the SWD and JTAG host sequences built from existing instructions.
 # =============================================================================
 
 SYNC, ASYNC, GENERATE, RECOVER = 0, 1, 2, 3
@@ -137,6 +138,78 @@ def decode_return(stream):
             else:
                 events.append(("data", ch, length, value))
     return events
+
+
+# -----------------------------------------------------------------------------
+# Quad-SPI host link (v0.7.4). Hold LINK_SEL (ui[2]) high while rst_n rises and for 4 clocks after; the chip then takes
+# instructions on IN[3:0] (ui[7:4]) and returns results on OUT[3:0] (uo[3:0]), SCK on ui[0], CS_n on ui[1]. SPI mode 0:
+# SCK idles low, both sides drive on the falling edge and sample on the rising edge, high nibble first, one byte every two
+# SCK cycles in each direction at once. Timing in chip clocks (sim/t_qspi.cpp and formal/qspi_target.sby):
+#   each SCK level >= QSPI_MIN_HALF clocks (SCK up to clk/6, 8.3 MHz at 50 MHz);
+#   CS_n low >= QSPI_CS_SETUP clocks before the first rising edge, and high >= QSPI_CS_SETUP clocks between transactions;
+#   SCK low when CS_n changes.
+# A side with nothing to send sends 0x00: to the chip 0x00 is the NOP instruction, and from the chip 0x00 between messages
+# is fill (every message's first byte has its top bit set). CS_n may go high at any point: a half-sent byte is dropped by
+# the chip and a half-read one is sent again, so nothing is lost or repeated.
+# Flow control: before each DATA instruction, wait while HOST_FULL of its channel (uo[4] for A, uo[5] for B on this link) is
+# high, read at least QSPI_FULL_SETTLE clocks after the SCK rise that completed the previous instruction.
+# -----------------------------------------------------------------------------
+QSPI_MIN_HALF = 3
+QSPI_CS_SETUP = 5
+QSPI_FULL_SETTLE = 5
+
+
+def qspi_nibbles(data):
+    """The nibbles to put on IN[3:0], one per SCK rising edge, high nibble first."""
+    out = []
+    for b in data:
+        out += [(b >> 4) & 15, b & 15]
+    return out
+
+
+def qspi_join(nibbles):
+    """Bytes from nibbles read on OUT[3:0] at each SCK rising edge, high nibble first (a trailing odd nibble is dropped)."""
+    return [((nibbles[i] & 15) << 4) | (nibbles[i + 1] & 15) for i in range(0, len(nibbles) - 1, 2)]
+
+
+class QspiReturn:
+    """Turns the bytes read on OUT[3:0] into the events of decode_return(), skipping the 0x00 fill between messages.
+    Keep one instance for the whole session: a message may be split across transactions."""
+
+    def __init__(self):
+        self.head = None
+
+    def feed(self, data):
+        events = []
+        for b in data:
+            if self.head is None:
+                if b:
+                    self.head = b
+                continue
+            events += decode_return([self.head, b])
+            self.head = None
+        return events
+
+
+def is_data_instruction(first_byte):
+    """True for the first byte of a DATA instruction, the only one that writes the host FIFO (check HOST_FULL first)."""
+    return (first_byte >> 4) == 0xC
+
+
+# Operand bytes after each opcode (control_unit.sv): START, HDR, MAIN, BRANCH/CRC/REPLY 3; END, CLOCK 4; WDOG, LINE, LINK 2;
+# DATA, OUT 1; NOP, ORDER, RUN, HALT, CLEAR none.
+_OPERANDS = {0x1: 3, 0x2: 3, 0x3: 3, 0xF: 3, 0x4: 4, 0xB: 4, 0x5: 2, 0xA: 2, 0xE: 2, 0xC: 1, 0xD: 1}
+
+
+def split_instructions(program):
+    """Split instruction bytes into whole instructions, so a host can check HOST_FULL before each DATA."""
+    out = []
+    i = 0
+    while i < len(program):
+        n = 1 + _OPERANDS.get(program[i] >> 4, 0)
+        out.append(list(program[i:i + n]))
+        i += n
+    return out
 
 
 # -----------------------------------------------------------------------------

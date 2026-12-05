@@ -4,11 +4,12 @@
 // Module: protocol_emulator
 // Type: Top level (chip core)
 // Hierarchy: tt_um_vertrex_star_proem > protocol_emulator
-// Submodules: uart_rx, control_unit, emulator_channel (x2), return_path
+// Submodules: uart_rx, qspi_target, control_unit, emulator_channel (x2), return_path
 // Author: Paul Vincent Bezzina
 // Language: SystemVerilog
-// Description: Chip core: synchronises every input pin, receives instructions on the host UART, and runs the two emulator
-// channels A and B side by side. Received data, frame status and link events go back to the host through the return path.
+// Description: Chip core: synchronises every input pin, receives instructions on the host link (the UART, or quad SPI when
+// link_sel is high at reset), and runs the two emulator channels A and B side by side. Received data, frame status and link
+// events go back to the host through the return path, on the same link.
 // =============================================================================
 
 module protocol_emulator #(
@@ -20,6 +21,10 @@ module protocol_emulator #(
 	input logic clk,
 	input logic rst_n,
 	input logic rx_serial,
+	input logic link_sel,
+	input logic qspi_sck,
+	input logic qspi_cs_n,
+	input logic [3:0] qspi_in,
 	input logic [7:0] pin_in,
 
 	output logic tx_serial,
@@ -41,7 +46,9 @@ module protocol_emulator #(
 	output logic select_out_b,
 	output logic armed_b,
 	output logic host_full_b,
-	output logic baud_locked
+	output logic baud_locked,
+	output logic link_qspi,
+	output logic [3:0] qspi_out
 );
 
 logic [7:0] pinSync;
@@ -74,6 +81,17 @@ logic [7:0] host_data_b;
 logic [3:0] events;
 logic rx_valid;
 logic rx_error;
+logic [7:0] uart_data;
+logic uart_valid;
+logic uart_error;
+logic [7:0] qspi_data;
+logic qspi_valid;
+logic qspi_take;
+logic byte_avail;
+logic [7:0] byte_data;
+logic selSync;
+logic selStable;
+logic [1:0] selCount;
 logic cmd_error;
 logic cfg_we_a;
 logic cfg_we_b;
@@ -115,6 +133,30 @@ always_ff @(posedge clk or negedge rst_n) begin
 	end
 end
 
+// The host link is chosen once, from link_sel a few clocks after reset (through a synchroniser), and stays until the next
+// reset: UART when low, quad SPI when high.
+always_ff @(posedge clk or negedge rst_n) begin
+	if (!rst_n) begin
+		selSync <= 1'b0;
+		selStable <= 1'b0;
+		selCount <= '0;
+		link_qspi <= 1'b0;
+	end else begin
+		selSync <= link_sel;
+		selStable <= selSync;
+		if (selCount != 2'd3) begin
+			selCount <= selCount + 2'd1;
+			if (selCount == 2'd2) begin
+				link_qspi <= selStable;
+			end
+		end
+	end
+end
+
+assign rx_data = link_qspi ? qspi_data : uart_data;
+assign rx_valid = link_qspi ? qspi_valid : uart_valid;
+assign rx_error = uart_error && !link_qspi;
+
 assign rst_a = rst_n && !clear_a;
 assign rst_b = rst_n && !clear_b;
 assign tx_ratio = (link_div != 16'd0) ? link_div : rx_ratio;
@@ -128,9 +170,24 @@ uart_rx #(
 	.rx_serial(rx_serial),
 	.clk_ratio(rx_ratio),
 	.locked(baud_locked),
-	.rx_data(rx_data),
-	.rx_valid(rx_valid),
-	.frame_error(rx_error)
+	.rx_data(uart_data),
+	.rx_valid(uart_valid),
+	.frame_error(uart_error)
+);
+
+qspi_target host_qspi (
+	.clk(clk),
+	.rst_n(rst_n),
+	.enable(link_qspi),
+	.sck(qspi_sck),
+	.cs_n(qspi_cs_n),
+	.din(qspi_in),
+	.tx_avail(byte_avail),
+	.tx_byte(byte_data),
+	.tx_take(qspi_take),
+	.dout(qspi_out),
+	.rx_data(qspi_data),
+	.rx_valid(qspi_valid)
 );
 
 control_unit control (
@@ -294,9 +351,13 @@ return_path #(
 	.b_len(host_len_b),
 	.b_data(host_data_b),
 	.events(events),
+	.qspi_mode(link_qspi),
+	.link_take(qspi_take),
 	.a_ready(host_ready_a),
 	.b_ready(host_ready_b),
-	.tx_serial(tx_serial)
+	.tx_serial(tx_serial),
+	.byte_avail(byte_avail),
+	.byte_data(byte_data)
 );
 
 endmodule

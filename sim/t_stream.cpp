@@ -33,8 +33,10 @@ int main(int argc,char**argv){ INS_R=7; env=s_env; power_on(); bool ok=true;
   for(int i=0;i<12;i++){ add(I_data(8,msg[i])); add(I_data(1,1)); if(i<11) add(I_data(1,0)); }
   program(cat({I_order(0),I_line(0,0),I_clock(ASYNC,R),I_out(3,1),I_start(0,1,0,1),I_main(8+11*10+1,1)}));
   B first(q.begin(),q.begin()+6), rest(q.begin()+6,q.end());
-  program(cat({first,I_run(2)})); program(rest); idle(3000); wait_return();
-  ok&=report("UART stream: 12 bytes fed while the frame runs (FIFO holds 8)",heard==std::vector<unsigned>(msg,msg+12)&&status[0]==std::vector<unsigned>({0x01}),std::string(" heard")+showst(heard)+" |"+showst(status[0]));
+  program(cat({first,I_run(2)})); program(rest); idle(3000);
+  for(int i=0;i<200 && status[0].empty();i++) idle(100);   // the frame takes 7,700 clocks; a quad-SPI host has long finished feeding it
+  wait_return(); idle(12*R);   // the status can come before the last entry has left the pin
+  ok&=report("UART stream: 12 bytes fed while the frame runs",heard==std::vector<unsigned>(msg,msg+12)&&status[0]==std::vector<unsigned>({0x01}),std::string(" heard")+showst(heard)+" |"+showst(status[0]));
   clear_results(); mode=1; program(I_clear());
   program(cat({I_order(1),I_line(0,0),I_clock(GENERATE,4,1,0,0),I_out(3,0),I_start(0,0,0,1),I_main(160,1)}));
   B s; std::vector<unsigned> sent; for(int i=0;i<20;i++){ unsigned v=(i*37+11)&0xFF; sent.push_back(v); B x=I_data(8,v); s.insert(s.end(),x.begin(),x.end()); }

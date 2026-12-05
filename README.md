@@ -39,7 +39,7 @@ JTAG was never designed in: it was added after the RTL was frozen, from existing
 | | |
 | --- | --- |
 | Channels | 2 independent channels, A and B, running at the same time |
-| Host link | UART in with auto-baud, UART out at a rate set by `LINK` (down to 4 clocks per bit) |
+| Host link | Chosen at reset by `ui[2]`: the Tiny Tapeout UART pins (UART in with auto-baud, UART out down to 4 clocks per bit), or quad SPI (v0.7.4: 4 bits in and 4 out per SCK cycle, SCK up to clk/6, about 3.9 Mbyte/s each way at 50 MHz) |
 | Standards | 26, all tested at pin level (see the table above): 10 with dedicated end-to-end tests, 16 with ready-made programs |
 | Buffers (v0.7.3) | Per channel: 32-entry host FIFO for write data, 64-entry frame buffer for received data (8 and 16 before) |
 | Reacting on chip | `BRANCH` rules change a frame's direction, or abort it, from a field just received or from the line not reading back what the chip drove |
@@ -47,14 +47,15 @@ JTAG was never designed in: it was added after the RTL was frozen, from existing
 | Long packets | `DATA` streams while a frame runs; fixed-timing lines report an underrun if the data runs out |
 | Logic | v0.7.2 layout: 19,417 cells after synthesis, 26,069 after place and route (32.4 % of the 8 × 4 core area). v0.7.3's deeper buffers add about 6,400 cells (estimate, about 49 % of the core) |
 | Timing | v0.7.2 layout: met after routing at all three corners on CMOS5L, 4.76 ns setup slack at 1.08 V, 125 °C (up to 66 MHz). v0.7.3 estimate: 0.4 ns longer worst path before routing (see Layout) |
-| Verification | 16 blocks proven with SymbiYosys (FIFOs also at the chip's own depths), mutation score 91.6 %, Lean 4 proofs, 35 pin-level test groups, gate-level tests |
-| Instruction set | ISA v0.7.3 (v0.7.2 instructions, deeper buffers), see [docs/protocol_emulator_isa.pdf](docs/protocol_emulator_isa.pdf) |
+| Verification | 17 blocks proven with SymbiYosys (FIFOs also at the chip's own depths), mutation score 91.6 % (quad-SPI target: 115 of 115 behaviour-changing faults killed), Lean 4 proofs, 39 pin-level test groups run on both host links, gate-level tests |
+| Instruction set | ISA v0.7.4 (v0.7.2 instructions, deeper buffers, quad-SPI host link), see [docs/protocol_emulator_isa.pdf](docs/protocol_emulator_isa.pdf) |
 
 ## How it works
 
-* **Host side.** A UART receiver with auto-baud feeds a control unit that decodes ISA
-  instructions into registered configuration writes. A return path sends received data, a status
-  per frame and link events back on a second UART.
+* **Host side.** A UART receiver with auto-baud, or (v0.7.4, chosen by a pin at reset) a quad-SPI
+  target, feeds a control unit that decodes ISA instructions into registered configuration writes.
+  A return path sends received data, a status per frame and link events back on a second UART, or
+  on the quad-SPI link's four output lanes.
 * **Input pipeline.** Every input pin passes through two synchroniser flops and one register.
 * **Two channels.** Each has a host FIFO for write data, a *frame chain* (START, up to six headers,
   MAIN, END, watchdog, frame buffer, a *branch unit* with two rules, and a *CRC unit* with a
@@ -89,8 +90,20 @@ A host (an RP2040, or a PC through a USB-UART adapter) drives ProEm over one ser
    commands, sync patterns) come from the program; only the payload changes per frame.
 5. Read the results on `uo[4]`: received data, and one status byte per frame.
 
+**Quad-SPI host link (v0.7.4).** Hold `ui[2]` (LINK_SEL) high while reset is released and the chip
+takes the same instruction bytes four bits at a time instead: SCK on `ui[0]`, CS_n on `ui[1]`,
+instructions on `ui[7:4]`, results on `uo[3:0]`, both directions at once (SPI mode 0, high nibble
+first). There is no `0x55` and no `LINK`; the host sends `0x00` (NOP) when it has nothing to send,
+the chip sends `0x00` between messages, and CS_n can be raised at any point without losing or
+repeating a byte. At SCK = clk/6 the results come back about three times faster than on the
+UART pins at their fastest (4 clocks per bit), and instructions about five times faster than
+auto-baud's usual 7 clocks per bit: enough to return a full-size 10BASE-T frame. Before each `DATA` the host checks that
+channel's HOST_FULL (`uo[4]` for A, `uo[5]` for B on this link). The pins reach the demo board's
+RP2040 in groups its PIO can use; [host/qspi_rp2040.py](host/qspi_rp2040.py) is an example
+(not yet run on a board). The ISA document gives the timing.
+
 [host/](host/README.md) has a Python library that builds the instruction bytes and decodes the
-replies, with a worked UART transmit example. For example, sending `A0000` at 115200 baud on
+replies on either link, with a worked UART transmit example. For example, sending `A0000` at 115200 baud on
 channel A:
 
 ```python
@@ -211,19 +224,30 @@ needs for a submission.
 
 ### Pin map
 
-| Pin | Direction | Use |
-| --- | --- | --- |
-| `ui[3]` | in | RX: instructions from the host (the first byte after reset must be `0x55`) |
-| `ui[2:0]`, `ui[7:4]` | in | unused |
-| `uo[0]` | out | HOST_FULL for channel A |
-| `uo[1]` | out | BAUD_LOCKED |
-| `uo[3:2]` | out | ARMED for channels B and A |
-| `uo[4]` | out | TX: data and status to the host |
-| `uo[5]` | out | HOST_FULL for channel B |
-| `uo[7:6]` | out | SELECT (chip select) for channels B and A |
-| `uio[0]`, `uio[1]`, `uio[2]` | in/out | pins 0 to 2, driven by channel A: data (TX, MOSI, SDA, D+), pair (D-), clock (SCK, SCL) |
-| `uio[3]`, `uio[4]`, `uio[5]` | in/out | pins 3 to 5, driven by channel B, same order |
-| `uio[7:6]` | in | pins 6 and 7 |
+The host link is chosen by `ui[2]` when reset is released; everything on `uio` is the same on both.
+
+| Pin | Direction | UART link (`ui[2]` low at reset, the default) | Quad-SPI link (`ui[2]` high at reset) | Demo board RP2040 |
+| --- | --- | --- | --- | --- |
+| `ui[0]` | in | unused | SCK | GPIO9 |
+| `ui[1]` | in | unused | CS_n | GPIO10 |
+| `ui[2]` | in | LINK_SEL, read only at reset | LINK_SEL | GPIO11 |
+| `ui[3]` | in | RX: instructions (the first byte after reset must be `0x55`) | unused | GPIO12 |
+| `ui[7:4]` | in | unused | IN[3:0]: instructions | GPIO20 to 17 |
+| `uo[0]` | out | HOST_FULL for channel A | OUT[0] | GPIO5 |
+| `uo[1]` | out | BAUD_LOCKED | OUT[1] | GPIO6 * |
+| `uo[3:2]` | out | ARMED for channels B and A | OUT[3:2] | GPIO8, 7 * |
+| `uo[4]` | out | TX: data and status to the host | HOST_FULL for channel A | GPIO13 |
+| `uo[5]` | out | HOST_FULL for channel B | HOST_FULL for channel B | GPIO14 |
+| `uo[7:6]` | out | SELECT (chip select) for channels B and A | same | GPIO16, 15 |
+| `uio[0]`, `uio[1]`, `uio[2]` | in/out | pins 0 to 2, driven by channel A: data (TX, MOSI, SDA, D+), pair (D-), clock (SCK, SCL) | same | |
+| `uio[3]`, `uio[4]`, `uio[5]` | in/out | pins 3 to 5, driven by channel B, same order | same | |
+| `uio[7:6]` | in | pins 6 and 7 | same | |
+
+The RP2040 column is from the demo board's pin table ([tt-demo-pcb](https://github.com/TinyTapeout/tt-demo-pcb)).
+\* `uo[3:1]` are shared on the board and reach the RP2040 only while its GPIO1 is high. The quad-SPI
+lanes land on consecutive GPIOs (IN on 17 to 20, OUT on 5 to 8, SCK and CS_n on 9 and 10), which is
+what the RP2040's PIO needs to move a nibble in one instruction. With the input DIP switches off,
+`ui[2]` is low and the chip starts on the UART link, exactly as before v0.7.4.
 
 The `PIN` fields in the instructions count the `uio` pads, and every pad is read back, so open-drain
 lines (I2C, USB) work on a single pad. A channel only drives its pads when `OUT` enables them.
@@ -234,9 +258,10 @@ lines (I2C, USB) work on a single pad. A channel only drives its pads when `OUT`
 
 The GDS file, pictures of the layout and a summary of space, power and performance are in [gds/](gds/README.md).
 
-**v0.7.3 needs a new layout.** v0.7.3 makes the buffers deeper (below), so the GDS in `gds/` (built
-from v0.7.2) no longer matches the RTL until the `gds` workflow is run again (Actions tab, `gds`,
-Run workflow). The figures in this section are from the v0.7.2 layout.
+**v0.7.3 and v0.7.4 need a new layout.** v0.7.3 makes the buffers deeper and v0.7.4 adds the
+quad-SPI host link (below), so the GDS in `gds/` (built from v0.7.2) no longer matches the RTL
+until the `gds` workflow is run again (Actions tab, `gds`, Run workflow). The figures in this
+section are from the v0.7.2 layout.
 
 From v0.7.2 the project uses **8 × 4 tiles** (1724.16 × 710.64 µm, set in `info.yaml`). The
 layout was built by the `gds` workflow on 27 November 2026, after the host UART moved to the Tiny Tapeout UART pins, with the Tiny Tapeout CMOS5L flow
@@ -306,6 +331,8 @@ Anthropic's Claude was used as an assistant for:
 * the Lean 4 proofs in `lean/`;
 * the move to 8 × 4 tiles, the move of the host UART to the Tiny Tapeout UART pins, and the v0.7.3
   buffer sizes with their timing estimates;
+* the v0.7.4 quad-SPI host link (`qspi_target.sv` and its wiring), its formal proof and tests, and
+  the line codec sampling fix the new tests exposed;
 * the SWD and JTAG programs, their tests and the host library functions for them;
 * documentation: file headers, this README, and updates to the PDFs.
 
@@ -329,16 +356,20 @@ LIBERTY=path/to/sg13cmos5l_stdcell_slow_1p08V_125C.lib bash scripts/sta.sh      
 
 Every test resets the chip, sends `0x55` for auto-baud, programs it with instruction bytes on
 `rx_serial`, drives or models the real protocol lines at the pins, and decodes the results from
-`tx_serial`.
+`tx_serial`. With `PROEM_LINK=qspi` the same tests run over the quad-SPI link instead: the bench's
+host model straps LINK_SEL, clocks the instructions in on IN[3:0], reads the results from
+OUT[3:0], and honours HOST_FULL before each `DATA`. `run.sh` runs every test on the UART link, then
+`t_qspi` and a cross-section of the suite over quad SPI; `QSPI_ALL=1 bash scripts/run.sh` reruns
+all of it over quad SPI.
 
 | Test | What it covers |
 | --- | --- |
 | `t_control` | auto-baud, error flags, `HALT`, `CLEAR`, `LINK`, watchdog, START alignment, 32 `DATA` entries kept and the 33rd dropped |
-| `t_uart` | UART receive from a sender 2 % off rate, transmit on the other channel |
+| `t_uart` | UART receive from a sender 2 % off rate, transmit on the other channel; a start edge at every phase of the receiver's bit timer (v0.7.4) |
 | `t_spi` | SPI controller full duplex against a slave model; SPI target against a master model |
 | `t_i2c` | I2C controller on an open-drain bus: write, read with repeated START, clock stretching, NACK |
 | `t_ps2` | PS/2 device to host |
-| `t_ethernet` | 10BASE-T receive from a jittered Manchester line, CRC checked; a 64-byte frame returned whole; a 300-byte frame's overflow reported |
+| `t_ethernet` | 10BASE-T receive from a jittered Manchester line, CRC checked; a 64-byte frame returned whole; a 300-byte frame's overflow reported (returned whole over quad SPI) |
 | `t_manchester` | Manchester transmit decoded by the other channel |
 | `t_usb` | USB low speed receive (stuffing, SE1 and stuff errors), transmit, and loopback |
 | `t_random` | 1,800 random programs in both bit orders |
@@ -351,12 +382,13 @@ Every test resets the chip, sends `0x55` for auto-baud, programs it with instruc
 | `t_crc` | USB CRC-16 receive with ACK reply, CRC-5 tokens, USB transmit with CRC appended; CAN with stuffing, CRC-15 and ACK slot from a node model and chip to chip; 60 random CRCs looped chip to chip |
 | `t_swd` | full SWD host against an ADIv5 debug-port model: JTAG-to-SWD switch, line reset, DPIDR, ABORT, CTRL/STAT power-up handshake, WAIT, FAULT, bad write parity, no response before DPIDR, no turnaround clash; SWCLK 100 kHz to 6.25 MHz |
 | `t_jtag` | JTAG host on both chains against an IEEE 1149.1 TAP model: reset, IDCODE, IR scan, 32-bit DR write and read-back, BYPASS; TCK 250 kHz to 6.25 MHz |
+| `t_qspi` | Quad-SPI host link (v0.7.4): LINK_SEL strap, idle link reads only `0x00`, 10BASE-T frames up to 1,518 bytes returned whole, CS_n raised part-way through bytes at random with SCK jitter, HOST_FULL flow control streaming 64 bytes through the 32-entry FIFO; SCK at clk/6, /8, /16 and /40 |
 
 ## Formal proofs
 
-Sixteen RTL blocks are proven with [SymbiYosys](https://github.com/YosysHQ/sby),
+Seventeen RTL blocks are proven with [SymbiYosys](https://github.com/YosysHQ/sby),
 for every possible input sequence and with no depth limit: the host FIFO, frame buffer, UART
-receiver and transmitter, control unit (against a second decoder written from the ISA), return
+receiver and transmitter, quad-SPI target (v0.7.4), control unit (against a second decoder written from the ISA), return
 path, entry dispatcher, branch unit, CRC unit, line codec, start router, START, header, MAIN and
 END counters, and the watchdog. Each harness wraps the unchanged RTL with a small reference model,
 mostly written from the ISA rather than the RTL; each proof also has a cover task showing its
@@ -400,17 +432,19 @@ bash scripts/docs.sh                     # rebuilds every PDF in docs/ (needs pd
 
 ## Status and limits
 
-All tests and all sixteen formal proofs pass on v0.7.3. The v0.7.2 design places, routes and meets
-timing at every corner on 8 × 4 Tiny Tapeout tiles on the CMOS5L template, with DRC and LVS clean;
-v0.7.3 (deeper buffers) needs the `gds` workflow run again before it can say the same. Known limits
+All tests, on both host links, and all seventeen formal proofs pass on v0.7.4. The v0.7.2 design
+places, routes and meets timing at every corner on 8 × 4 Tiny Tapeout tiles on the CMOS5L template,
+with DRC and LVS clean; v0.7.3 (deeper buffers) and v0.7.4 (quad-SPI link) need the `gds` workflow
+run again before they can say the same. Known limits
 are listed in [Adding a protocol after fabrication](#adding-a-protocol-after-fabrication) and the
-design reference; the main ones are the return link bandwidth (10BASE-T frames longer than about
-120 bytes overflow, and say so), 10BASE-T transmit (not possible at 50 MHz), JTAG scans that need
+design reference; the main ones are the return link bandwidth on the UART pins (10BASE-T frames
+longer than about 120 bytes overflow, and say so; the quad-SPI link returns them whole), 10BASE-T transmit (not possible at 50 MHz), JTAG scans that need
 TDI and TDO in the same pass, and the instruction link rate when feeding fast fixed-timing lines. Every block has a formal proof except the integration of the frame
-chain, the channel and the chip core, and the line codec's data path; those are covered by
+chain, the channel and the chip core, and the line codec's data path (apart from where an NRZ line
+is sampled, proven from v0.7.4); those are covered by
 simulation and sigrok (see the verification report). The `gds` workflow, its precheck (with the
-full KLayout DRC) and the gate-level test passed on GitHub for v0.7.2. Still to do: the v0.7.3 layout
-run, and a test on real hardware.
+full KLayout DRC) and the gate-level test passed on GitHub for v0.7.2. Still to do: the v0.7.4 layout
+run, and a test on real hardware (including the quad-SPI link from the RP2040).
 
 ## Licence
 

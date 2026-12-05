@@ -24,6 +24,7 @@
 \newcommand{\vseven}{\textcolor{sevenc}{\textsf{\small v0.7}}}
 \newcommand{\vseventwo}{\textcolor{sevenc}{\textsf{\small v0.7.2}}}
 \newcommand{\vseventhree}{\textcolor{sevenc}{\textsf{\small v0.7.3}}}
+\newcommand{\vsevenfour}{\textcolor{sevenc}{\textsf{\small v0.7.4}}}
 \newcommand{\sig}[1]{\texttt{#1}}
 \setlist{itemsep=2pt,topsep=4pt}
 \setlength{\parskip}{4pt}
@@ -32,12 +33,12 @@
 \pagestyle{fancy}
 \fancyhf{}
 \lhead{\small Paul Vincent Bezzina \textbar{} ProEm - Open Source Protocol Emulator}
-\rhead{\small ISA draft v0.7.3}
+\rhead{\small ISA draft v0.7.4}
 \cfoot{\small\thepage}
 
-\title{ProEm Instruction Set\\\large Draft v0.7.3}
+\title{ProEm Instruction Set\\\large Draft v0.7.4}
 \author{Paul Vincent Bezzina}
-\date{26 November 2026}
+\date{4 December 2026}
 
 \begin{document}
 \maketitle
@@ -53,10 +54,10 @@ Everything in this document is implemented in the RTL and tested end to end at p
 \item \textbf{Line} (\sig{LINE}, \sig{CLOCK}, \sig{OUT}). How a pin is decoded (plain, NRZI, NRZI pair, Manchester, bit stuffing), where the bit tick comes from (an input clock, an internal bit timer with a 22-bit divider, a clock the chip generates, or a recovered clock), and how the outputs drive (push-pull, open drain, I\textsuperscript{2}C conditions, end of packet).
 \item \textbf{Decisions} (\sig{BRANCH}). Two rules per chain change the frame's direction or abort it, depending on a field just received, on the line not reading back what the chip drove, or on the CRC result. \sig{BRANCH 2} and \sig{3} set up one CRC per chain (1 to 16 bits, any polynomial), checked on read frames and appended on write frames; \sig{BRANCH 4} sends a short reply such as a USB handshake or the CAN acknowledge.
 \item \textbf{Data and control} (\sig{DATA}, \sig{RUN}, \sig{HALT}, \sig{CLEAR}). Write data streams in while a frame runs; a fixed-timing line that runs dry aborts with an underrun.
-\item \textbf{Link} (\sig{LINK}). The rate of the return UART; the instruction line sets its own rate from the first byte, \texttt{0x55}.
+\item \textbf{Link} (\sig{LINK}). The rate of the return UART; the instruction line sets its own rate from the first byte, \texttt{0x55}. \vsevenfour{} A strap at reset can select a quad-SPI host link instead, which carries the same instruction bytes and the same return messages four bits at a time in both directions at once (section~\ref{sec:qspi}).
 \end{enumerate}
 
-Tags show the version that added a feature: \new, \vfive, \vsix, \vseven, \vseventwo. Section~\ref{sec:history} lists the changes in each version.
+Tags show the version that added a feature: \new, \vfive, \vsix, \vseven, \vseventwo, \vseventhree, \vsevenfour. Section~\ref{sec:history} lists the changes in each version.
 
 \section{Frame chain recap}
 
@@ -530,6 +531,38 @@ First byte & Second & Meaning \\
 
 A frame whose host entries arrive faster than the return link can carry them fills the 64-entry frame buffer (16 before \vseventhree); further entries are dropped and the frame's status has the overflow bit set. Written bits are never dropped: write blocks wait for space.
 
+\subsection{Quad-SPI host link \vsevenfour}\label{sec:qspi}
+
+The UART pins carry one bit at a time and need a stop and a start bit per byte, so at 4 clocks per bit the return link moves one host entry every 80 clocks. The quad-SPI link moves one every 24 clocks at its fastest, instructions and results at the same time, with the same bytes as the UART link: nothing in the instruction set or the return format changes.
+
+\paragraph{Selecting the link.} \sig{LINK\_SEL} (\sig{ui[2]}) is read through two synchroniser flops and latched on the third clock after \sig{rst\_n} rises; hold it from before \sig{rst\_n} rises until 4 clocks after. Low (the demo board's default, with its input switches off) keeps the UART link of earlier versions, unchanged. High selects quad SPI until the next reset: the UART receiver's output is ignored, no \texttt{0x55} is needed, and \sig{rx\_error} is never raised.
+
+\paragraph{Pins.} SCK on \sig{ui[0]}, CS\_n on \sig{ui[1]}, IN[3:0] (instructions) on \sig{ui[7:4]}, OUT[3:0] (results) on \sig{uo[3:0]}. On this link \sig{uo[4]} and \sig{uo[5]} carry HOST\_FULL for chains A and B and \sig{uo[7:6]} SELECT for B and A, as before; ARMED and BAUD\_LOCKED are not shown. The protocol pins (\sig{uio}) are the same on both links.
+
+\paragraph{Protocol.} SPI mode 0, the host is the controller. SCK idles low. While CS\_n is low, each rising edge of SCK carries one nibble each way, high nibble first: the chip reads IN[3:0] and the host reads OUT[3:0]. Both sides change their lanes after the rising edge (the host on the falling edge). Every two rising edges complete one byte in each direction. All four inputs pass through the same two synchroniser flops as the protocol pins, so the chip needs no clock from the host.
+\begin{itemize}
+\item \textbf{Nothing to send.} A host with no instruction to send sends \texttt{0x00}, the \sig{NOP} opcode; it may poll for results this way for as long as it likes. Between messages the chip sends \texttt{0x00}, which can never start a message (every first byte has its top bit set); inside a message, a second byte of \texttt{0x00} is data, so a host reads the byte after a non-zero first byte whatever its value. The chip keeps the two bytes of a message together: once it has sent a first byte it has the second ready for the next byte time.
+\item \textbf{Cut short.} CS\_n may go high at any time. A byte the chip has received only half of is dropped, and a byte it has sent only half of is sent again whole in the next transaction, so a host that also drops its half-read byte and resends its half-sent one loses and repeats nothing. Raising CS\_n mid-byte is the way to pause in the middle of a transaction.
+\item \textbf{Flow control.} \sig{DATA} is the only instruction that writes the host FIFO, and it writes it on its last byte. HOST\_FULL rises 4 clocks after the SCK rising edge that completes the writing byte. Before each \sig{DATA} instruction the host checks its chain's HOST\_FULL, read at least 5 clocks after the rising edge that completed the previous instruction, and waits (SCK held low, or CS\_n high) while it is set. A host that ignores it gets the dropped-\sig{DATA} link event, as on the UART link.
+\end{itemize}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}l l >{\raggedright\arraybackslash}X@{}}
+\toprule
+Timing, in chip clocks & Minimum & Note \\
+\midrule
+Each SCK level (high and low) & 3 & SCK up to clk/6: 8.3\,MHz at 50\,MHz. Proven at exactly 3; tested at 3, 4, 8 and 20, with random stretching \\
+CS\_n low to the first SCK rising edge & 5 & \\
+CS\_n high between transactions & 5 & SCK low whenever CS\_n changes \\
+IN[3:0] around a rising edge & & Change only on the falling edge or while CS\_n is high \\
+OUT[3:0] & & Changes only in the 3 clocks after an SCK rising edge or a CS\_n edge, and is steady otherwise (proven) \\
+HOST\_FULL after the writing byte & 5 & Read it no earlier than this after the rising edge \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Throughput.} At SCK = clk/6 a byte crosses every 12 clocks in each direction; with 16 bytes per transaction and the CS\_n gaps, about 3.9\,Mbyte/s each way at 50\,MHz. The return link then carries about 1.9 million host entries a second, so a received 10BASE-T frame of any length (one byte every 40 clocks) comes back whole with SCK at clk/8 or faster; tested up to 1518 bytes. Slower SCK still returns a frame that fits the 64-entry buffer, and reports the overflow of a longer one. In the other direction one \sig{DATA} entry costs 24 clocks, so a fixed-timing transmit line can be fed at up to about 16\,Mbit/s of payload without preloading.
+
 \section{END pair compare}\label{sec:pair}
 
 With $a$ = \sig{pins[PIN\_A]} and $b' = $ \sig{pins[PIN\_B]} $\oplus$ \sig{INV}:
@@ -738,6 +771,13 @@ A lost arbitration stops the chip driving within the same bit and reports \textt
 
 \section{Version history}\label{sec:history}
 
+\subsection{v0.7.4 (4 December): quad-SPI host link, and a receive sampling fix}
+
+No new instructions and no new fields. A quad-SPI host link (section~\ref{sec:qspi}) can be selected at reset with \sig{LINK\_SEL} on \sig{ui[2]}; with it low, the chip behaves exactly as v0.7.3, on the same pins. One behaviour was corrected, found when the whole test suite was rerun over the new link:
+\begin{itemize}
+\item \sig{CLOCK} ASYNC or RECOVER on a line that is not Manchester coded: the bit timer runs freely while the line is idle, and an edge restarts it. If an edge arrived on the very clock the free-running count reached half a bit, the line was sampled on that clock as well as half a bit later, so the start bit was read twice and the frame shifted by one bit. The chance was one in \sig{DIV} per frame start, so a UART receive could fail at random. The chip no longer samples on the clock of an edge. A new formal property checks that such a line is sampled exactly in the middle of every bit after an edge and nowhere else, and a new test starts a byte at every phase of the count.
+\end{itemize}
+
 \subsection{v0.7.3 (4 December): deeper buffers}
 
 No new instructions and no new fields. The host FIFO grows from 8 to 32 entries and the frame buffer from 16 to 64, per channel: up to 32 \sig{DATA} entries can be loaded before \sig{RUN}, and the 33rd is dropped and reported; a 10BASE-T frame now comes back whole up to about 120 bytes. Two internal counters of entries in flight now follow the buffer depth (they were sized for 16 entries). Full SWD and JTAG host programs were added to the examples, using existing instructions only.
@@ -833,6 +873,7 @@ Feature & State & Note \\
 Frame chain, control unit, groups, \sig{RUN} modes, END pair, \sig{SR}, \sig{HALT}, \sig{CLEAR}, \sig{DATA} & In RTL, tested & 1,800 random programs at pin level plus the tests below \\
 Line codec: NRZ, NRZI pair, Manchester, stuffing, SYNC, ASYNC, GENERATE, RECOVER & In RTL, tested & UART, SPI in all four modes, I\textsuperscript{2}C, PS/2, 10BASE-T RX, Manchester TX, USB low speed RX and TX; formal proof of the codec's entry accounting and output enables \\
 \sig{OUT}, \sig{LINK}, auto-baud, return link & In RTL, tested & Every test reads its results back over the return UART \\
+Quad-SPI host link \vsevenfour & In RTL, tested & Formal proof of the link target (every byte delivered, every result returned once, in order, with any CS\_n pattern); every test also run over quad SPI; SCK clk/6 to clk/40, CS\_n cut short at random, flow control, 1518-byte 10BASE-T frames; cocotb on the real pins \\
 \sig{BRANCH}, \sig{ANY}, I\textsuperscript{2}C target, streaming and underrun \vfive & In RTL, tested & I\textsuperscript{2}C target, full SWD host, JTAG host on both chains, CAN-style tests, 600 random branch programs, cocotb controller-to-target loopback \\
 CRC check and append, reply, branch on CRC, CAN stuffing \vsix & In RTL, tested & USB CRC-16 and CRC-5 with ACK, USB transmit with CRC, CAN CRC-15 with ACK from a node model and chip to chip, random widths and polynomials looped chip to chip; formal proof of the CRC unit \\
 22-bit \sig{DIV}, \sig{BND}, \sig{SEEK}, \sig{BYTE} and \sig{SPAN} CRCs, release while reading \vseven & In RTL, tested & RC5 at 1.778\,ms bits, K-Line 5-baud init, DALI received by the Manchester decoder, LIN header with a gap, Modbus and SMBus CRCs checked on chip, 3-wire SPI and MDIO push-pull; sixteen standards in \sig{t\_standards} \\
@@ -843,8 +884,8 @@ NRZI single-ended, Manchester Thomas & In RTL, not tested & Same paths as the te
 
 Known limits:
 \begin{enumerate}
-\item The return link carries two bytes per host entry. 10BASE-T frames longer than about 120 bytes arrive faster than even a 4-clock link can return them; they are reported as overflows.
-\item The instruction link rate sets how fast \sig{DATA} can feed a fixed-timing line during a frame (about 1.2\,Mbaud UART at 7 clocks per bit); faster lines must be preloaded or end with an underrun.
+\item The return link carries two bytes per host entry. On the UART link, 10BASE-T frames longer than about 120 bytes arrive faster than even a 4-clock link can return them; they are reported as overflows. The quad-SPI link (\vsevenfour) with SCK at clk/8 or faster returns them whole.
+\item The instruction link rate sets how fast \sig{DATA} can feed a fixed-timing line during a frame (about 1.2\,Mbaud UART at 7 clocks per bit on the UART link, about 16\,Mbit/s on quad SPI); faster lines must be preloaded or end with an underrun.
 \item A host entry waiting for the return link holds up the wire entries behind it; I\textsuperscript{2}C just stretches SCL, but a timed transmit would pause, and an I\textsuperscript{2}C target above 1\,MHz can answer late after a repeated START. The CRC and the reply are exempt: they reach the line codec directly.
 \item A generated clock needs \sig{DIV} $\ge$ 4, because input pins reach the logic three clocks late.
 \end{enumerate}

@@ -22,8 +22,7 @@ prep -top return_path_formal
 memory_map
 flatten
 connect -set peek_byte dut.sendByte
-connect -set peek_valid dut.uartValid
-connect -set peek_ready dut.uartReady
+connect -set peek_valid dut.byteTake
 opt -fast
 setundef -anyseq
 

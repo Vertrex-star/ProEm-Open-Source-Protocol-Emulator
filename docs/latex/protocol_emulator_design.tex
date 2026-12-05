@@ -28,12 +28,12 @@
 \pagestyle{fancy}
 \fancyhf{}
 \lhead{\small Paul Vincent Bezzina \textbar{} ProEm - Open Source Protocol Emulator}
-\rhead{\small Design reference v1.2}
+\rhead{\small Design reference v1.3}
 \cfoot{\small\thepage}
 
 \title{ProEm: Protocol Emulator ASIC\\\large Design Reference}
 \author{Paul Vincent Bezzina}
-\date{26 November 2026}
+\date{4 December 2026}
 
 \begin{document}
 \maketitle
@@ -45,11 +45,11 @@
 Process & IHP SG13CMOS5L 130\,nm, through Tiny Tapeout (8 $\times$ 4 tiles) \\
 System clock & 50\,MHz (10BASE-T transmit needs 40 or 60\,MHz) \\
 Channels & 2 independent protocol channels, A and B \\
-Host link & UART in (auto-baud), UART out (rate set by \sig{LINK}) \\
+Host link & UART in (auto-baud), UART out (rate set by \sig{LINK}); or, chosen by a strap at reset (v0.7.4), quad SPI: 4 bits in and 4 out per SCK cycle, SCK up to clk/6 \\
 Standards verified & UART, SPI (controller in all four modes, and target), I\textsuperscript{2}C (controller and target), PS/2, 10BASE-T receive, Manchester transmit, USB low speed receive and transmit with CRC and handshake, SWD-style acknowledge handling, CAN with bit stuffing, arbitration, CRC-15 and acknowledge, and 16 more in the \emph{Standards Programming Guide} (RS-485 to RC5 infrared) \\
 Logic & 19,417 cells after synthesis, 26,069 after place and route (32.4\,\% of the core) \\
 Timing & met at all three corners after routing; 4.76\,ns setup slack at 1.08\,V, 125\,$^\circ$C (66\,MHz) \\
-Instruction set & ISA v0.7.2 (separate document: \emph{ProEm Instruction Set}) \\
+Instruction set & ISA v0.7.4 (separate document: \emph{ProEm Instruction Set}) \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -63,7 +63,7 @@ ProEm is an open-source protocol emulator ASIC. The chip lets an RP2040 speak ma
 
 The design has four parts:
 \begin{enumerate}
-\item \textbf{Host side.} A UART receiver with auto-baud feeds the control unit, which decodes ISA v0.7.2 instructions into registered configuration writes. A return path sends received data, frame status and link events back on a second UART.
+\item \textbf{Host side.} A UART receiver with auto-baud, or from v0.7.4 a quad-SPI target chosen by a strap at reset, feeds the control unit, which decodes ISA instructions into registered configuration writes. A return path sends received data, frame status and link events back on a second UART, or on the quad-SPI link's four output lanes.
 \item \textbf{Input pipeline.} Every input pin passes through two synchroniser flip-flops and one more register before any logic uses it.
 \item \textbf{Two channels.} Each channel has a host FIFO for write data, a \emph{frame chain} that runs the frame, an \emph{entry dispatcher}, and a \emph{line codec} that turns pins into bits and ticks, and bits into pin levels.
 \item \textbf{Outputs.} Each channel drives a data output, a pair output (the complement, for USB D$-$), a clock output and a select output, each with an output enable. Bidirectional pads are read back through the input pins.
@@ -91,6 +91,9 @@ Port & Dir & Meaning \\
 \midrule
 \sig{clk}, \sig{rst\_n} & in & System clock and active-low asynchronous reset \\
 \sig{rx\_serial} & in & Instruction bytes from the RP2040, 8N1. The first byte after reset must be \texttt{0x55} \\
+\sig{link\_sel} & in & v0.7.4: high while reset is released selects the quad-SPI link (latched on the third clock after \sig{rst\_n} rises) \\
+\sig{qspi\_sck}, \sig{qspi\_cs\_n}, \sig{qspi\_in[3:0]} & in & Quad-SPI link: clock, chip select and the four instruction lanes, from the host \\
+\sig{qspi\_out[3:0]}, \sig{link\_qspi} & out & Quad-SPI link: the four result lanes, and which link was chosen \\
 \sig{pin\_in[7:0]} & in & Protocol input pins, shared by both channels \\
 \sig{tx\_serial} & out & Return UART to the RP2040 \\
 \sig{data\_out\_x}, \sig{data\_oe\_x} & out & Channel x data output and output enable. In open-drain mode \sig{out} is 0 and \sig{oe} pulls the pad low \\
@@ -111,6 +114,12 @@ Port & Dir & Meaning \\
 \subsection{UART receiver and auto-baud (\sig{uart\_rx})}
 
 After reset the receiver waits for the first falling edge, then counts clocks until the fifth falling edge. For \texttt{0x55} those five edges are exactly 8 bit times apart, so the clocks per bit are the count divided by 8. The receiver then waits for the stop bit and becomes a normal 8N1 receiver at that rate. The sync byte is not passed on. A byte whose stop bit is low raises \sig{rx\_error}. The measured rate is also the default rate of the return UART.
+
+\subsection{Quad-SPI target (\sig{qspi\_target}) \textnormal{(v0.7.4)}}
+
+When \sig{link\_qspi} is set, the control unit takes its bytes from this block instead of the UART receiver, and the return path hands its bytes to it instead of the return UART. SCK, CS\_n and the four input lanes pass through one shared two-flop synchroniser, so they stay aligned and the block runs entirely on the system clock. On each rising edge of SCK seen while CS\_n is low it shifts in one nibble (high nibble first) and moves its output lanes to the next nibble; after two edges it presents the received byte to the control unit for one clock (never on consecutive clocks, as the UART receiver).
+
+For the output it keeps two byte registers. \sig{hold} is the byte on the lanes; \sig{nxt} is taken from the return path whenever it is empty, so the return path never waits while the link is idle and the two bytes of a message are always ready back to back. At the start of each byte (CS\_n falling, or the second edge of the previous byte) \sig{hold} is reloaded from \sig{nxt}, or set to \texttt{0x00} when nothing waits. If the previous byte was cut short by CS\_n rising after its first nibble, \sig{hold} is kept and sent again whole, and a half-received input byte is simply dropped. The formal proof (\sig{formal/qspi\_target.sby}) checks all of this against a reference host for any interleaving of bytes, polls and cut-short transactions.
 
 \subsection{Control unit (\sig{control\_unit})}
 
@@ -196,18 +205,21 @@ Manchester & L 2H 2L H L 2H L \\
 
 \subsection{Return path (\sig{return\_path}, \sig{uart\_tx})}
 
-The return path takes host entries and status entries from both channels and link events, in round robin, and sends each as a two-byte message on the return UART at the \sig{LINK} rate (or the auto-baud rate when \sig{LINK} is 0).
+The return path takes host entries and status entries from both channels and link events, in round robin, and sends each as a two-byte message on the return UART at the \sig{LINK} rate (or the auto-baud rate when \sig{LINK} is 0). On the quad-SPI link the same bytes go to the quad-SPI target, one each time it takes one; \sig{LINK} then has no effect.
 
 \section{Host protocol}
 
 \subsection{Start-up}
 
+On the UART link (\sig{LINK\_SEL} low at reset):
 \begin{enumerate}
 \item Release reset and hold \sig{rx\_serial} high for at least one byte time.
 \item Send \texttt{0x55}. The chip measures the rate from it; \sig{baud\_locked} goes high.
 \item Optionally send \sig{LINK} to speed up the return link (\texttt{E0 00 04} = 4 clocks per bit, 12.5\,Mbaud at 50\,MHz).
 \item Program each channel: \sig{LINE}, \sig{CLOCK}, \sig{OUT}, \sig{ORDER}, \sig{WDOG}, the blocks, then \sig{RUN}.
 \end{enumerate}
+
+On the quad-SPI link (v0.7.4), hold \sig{LINK\_SEL} high while reset is released and for 4 clocks after, then program the channels directly: no sync byte, no \sig{LINK}. Send instruction bytes four bits at a time in CS\_n-low transactions, \texttt{0x00} when there is nothing to send, and read results the same way, skipping \texttt{0x00} between messages. Check HOST\_FULL before each \sig{DATA}. The ISA document gives the timing.
 
 \sig{CLEAR} returns a channel to its reset state, including its outputs; \sig{HALT} stops a frame and disarms the channel but keeps its program.
 
@@ -391,7 +403,7 @@ Test & What it checks & Result \\
 
 \paragraph{Further checks.} The verification report (\sig{docs/verification\_report.pdf}) records the sixteen formal proofs, the mutation testing and the v0.7.2 corrections, and keeps the full sign-off of v0.7.1; the toolchain guide explains how to run each check.
 \begin{itemize}
-\item \textbf{Formal proofs.} Sixteen proofs with SymbiYosys, for every input sequence and with no depth limit, cover every block: the host UART receiver and transmitter, the control unit (against a second decoder written from the ISA), the return path, the entry dispatcher with the frame buffer, the host FIFO, the line codec's entry accounting and output enables, the branch unit, the CRC unit, and every counter of the frame chain (START, headers, MAIN, END, router, watchdog). Mutation testing measures how much each proof catches. The verification report gives the details, the assumptions each proof rests on, and what is left to simulation.
+\item \textbf{Formal proofs.} Seventeen proofs with SymbiYosys, for every input sequence and with no depth limit, cover every block: the host UART receiver and transmitter, the quad-SPI target (v0.7.4), the control unit (against a second decoder written from the ISA), the return path, the entry dispatcher with the frame buffer, the host FIFO, the line codec's entry accounting and output enables, the branch unit, the CRC unit, and every counter of the frame chain (START, headers, MAIN, END, router, watchdog). Mutation testing measures how much each proof catches. The verification report gives the details, the assumptions each proof rests on, and what is left to simulation.
 \item \textbf{Lint.} Verilator with every warning on (\sig{scripts/lint.sh}) is clean; 13 reviewed waivers are recorded in \sig{lint/waivers.vlt}. There are no combinational loops (Yosys \sig{check -assert}).
 \item \textbf{Second simulator and coverage.} Every pin-level test also runs on a Verilator model, which reports 98.7\,\% line and branch coverage over the whole regression (\sig{scripts/coverage.sh}).
 \item \textbf{Independent decode.} The waveforms of the standards tests are decoded by sigrok's protocol decoders and checked against independently computed bytes: 30 of 30 pass (\sig{scripts/\allowbreak sigrok\_check.py}).
@@ -490,34 +502,37 @@ The CMOS5L flow only enforces timing at the typical corner, so \sig{src/config.j
 \subsection{Pin map}
 
 \begin{center}
-\begin{tabularx}{\linewidth}{@{}llX@{}}
+\begin{tabularx}{\linewidth}{@{}l l >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X@{}}
 \toprule
-Pin & Direction & Use \\
+Pin & Direction & UART link (\sig{LINK\_SEL} low at reset) & Quad-SPI link (high) \\
 \midrule
-\sig{ui[3]} & in & RX: instructions from the host (first byte \sig{0x55}) \\
-\sig{uo[0]} & out & HOST\_FULL for channel A \\
-\sig{uo[1]} & out & BAUD\_LOCKED \\
-\sig{uo[2]}, \sig{uo[3]} & out & ARMED for channels A and B \\
-\sig{uo[4]} & out & TX: data and status to the host \\
-\sig{uo[5]} & out & HOST\_FULL for channel B \\
-\sig{uo[6]}, \sig{uo[7]} & out & SELECT (chip select) for channels A and B \\
-\sig{uio[0]}--\sig{uio[2]} & in/out & pins 0--2, driven by channel A: data, pair, clock \\
-\sig{uio[3]}--\sig{uio[5]} & in/out & pins 3--5, driven by channel B: data, pair, clock \\
-\sig{uio[6]}, \sig{uio[7]} & in & pins 6 and 7 \\
-\sig{ui[2:0]}, \sig{ui[7:4]} & in & unused \\
+\sig{ui[0]} & in & unused & SCK \\
+\sig{ui[1]} & in & unused & CS\_n \\
+\sig{ui[2]} & in & \multicolumn{2}{l}{LINK\_SEL, read only at reset} \\
+\sig{ui[3]} & in & RX: instructions (first byte \sig{0x55}) & unused \\
+\sig{ui[7:4]} & in & unused & IN[3:0]: instructions \\
+\sig{uo[0]} & out & HOST\_FULL for channel A & OUT[0] \\
+\sig{uo[1]} & out & BAUD\_LOCKED & OUT[1] \\
+\sig{uo[2]}, \sig{uo[3]} & out & ARMED for channels A and B & OUT[2], OUT[3] \\
+\sig{uo[4]} & out & TX: data and status & HOST\_FULL for channel A \\
+\sig{uo[5]} & out & \multicolumn{2}{l}{HOST\_FULL for channel B} \\
+\sig{uo[6]}, \sig{uo[7]} & out & \multicolumn{2}{l}{SELECT (chip select) for channels A and B} \\
+\sig{uio[0]}--\sig{uio[2]} & in/out & \multicolumn{2}{l}{pins 0--2, driven by channel A: data, pair, clock} \\
+\sig{uio[3]}--\sig{uio[5]} & in/out & \multicolumn{2}{l}{pins 3--5, driven by channel B: data, pair, clock} \\
+\sig{uio[6]}, \sig{uio[7]} & in & \multicolumn{2}{l}{pins 6 and 7} \\
 \bottomrule
 \end{tabularx}
 \end{center}
 
-The host link is on the Tiny Tapeout UART pins, \sig{ui[3]} and \sig{uo[4]}, which the RP2040 on the demo board connects to its USB serial port. The \sig{PIN} fields count the \sig{uio} pads. Every pad is read back through \sig{pin\_in}, so open-drain I\textsuperscript{2}C and the USB pair work on single pads; a channel drives its pads only when \sig{OUT} enables them.
+The UART link is on the Tiny Tapeout UART pins, \sig{ui[3]} and \sig{uo[4]}, which the RP2040 on the demo board connects to its USB serial port. The quad-SPI pins also reach the RP2040 on the demo board, in groups its PIO can drive and read in one instruction: IN[3:0] on GPIO17--20, OUT[3:0] on GPIO5--8 (GPIO6--8 are shared on the board and reach the RP2040 while its GPIO1 is high), SCK and CS\_n on GPIO9 and 10, LINK\_SEL on GPIO11, HOST\_FULL on GPIO13 and 14 (from the demo board's pin table). \sig{host/qspi\_rp2040.py} is a MicroPython example, not yet run on a board. The \sig{PIN} fields count the \sig{uio} pads. Every pad is read back through \sig{pin\_in}, so open-drain I\textsuperscript{2}C and the USB pair work on single pads; a channel drives its pads only when \sig{OUT} enables them.
 
 \section{Limits and future work}
 
 \begin{enumerate}
-\item \textbf{Return link bandwidth.} Two bytes per host entry. At 4 clocks per bit the link keeps up with USB low speed and the clocked standards. Long 10BASE-T frames arrive faster: with the 64-entry buffer of v0.7.3 a frame comes back whole up to about 120 bytes (32 with 16 entries), and a longer one is received but overflows and is reported with the overflow flag; a full-size 1,518-byte frame keeps 53\,\% of its bytes.
-\item \textbf{Feeding fixed-timing lines.} \sig{DATA} streams during a frame, so packet length is no longer limited by the host FIFO, but each entry costs 140 clocks on the instruction link at 7 clocks per bit. UART transmit keeps up to about 1.2\,Mbaud; faster fixed-timing lines must be preloaded (32 entries from v0.7.3, 8 before) or end with an underrun.
+\item \textbf{Return link bandwidth.} Two bytes per host entry. On the UART link at 4 clocks per bit the link keeps up with USB low speed and the clocked standards. Long 10BASE-T frames arrive faster: with the 64-entry buffer of v0.7.3 a frame comes back whole up to about 120 bytes (32 with 16 entries), and a longer one is received but overflows and is reported with the overflow flag; a full-size 1,518-byte frame keeps 53\,\% of its bytes. The quad-SPI link of v0.7.4 returns an entry every 24 clocks at SCK = clk/6 and keeps up with 10BASE-T: a 1,518-byte frame comes back whole with SCK at clk/8 or faster.
+\item \textbf{Feeding fixed-timing lines.} \sig{DATA} streams during a frame, so packet length is no longer limited by the host FIFO, but each entry costs 140 clocks on the UART instruction link at 7 clocks per bit. UART transmit keeps up to about 1.2\,Mbaud; faster fixed-timing lines must be preloaded (32 entries from v0.7.3, 8 before) or end with an underrun. On the quad-SPI link an entry costs 24 clocks, about 16\,Mbit/s of payload at 50\,MHz.
 \item \textbf{Head-of-line blocking.} A host entry waiting for the return link holds up the wire entries behind it. I\textsuperscript{2}C just stretches SCL; a timed transmit would pause. The appended CRC and the reply are exempt.
-\item \textbf{Manchester limits, and no 10BASE-T transmit.} Receive needs at least 5 clocks per bit (50\,MHz for 10BASE-T); transmit needs an even divider, because the mid-bit transition must fall on a clock edge, and a 10\,Mb/s bit is 5 clocks at 50\,MHz. So 10BASE-T transmit is not supported at the 50\,MHz the layout is signed off for: it would need a 40\,MHz clock (which breaks receive) or 60\,MHz, and a host that can feed 10\,Mb/s through the instruction link. The routed design's slowest path, 16.2\,ns at the slow corner, also fits a 60\,MHz clock (16.7\,ns), but the flow was only run at 50\,MHz.
+\item \textbf{Manchester limits, and no 10BASE-T transmit.} Receive needs at least 5 clocks per bit (50\,MHz for 10BASE-T); transmit needs an even divider, because the mid-bit transition must fall on a clock edge, and a 10\,Mb/s bit is 5 clocks at 50\,MHz. So 10BASE-T transmit is not supported at the 50\,MHz the layout is signed off for: it would need a 40\,MHz clock (which breaks receive) or 60\,MHz, and a host that can feed 10\,Mb/s through the instruction link, which the quad-SPI link of v0.7.4 can (about 16\,Mbit/s of payload at 50\,MHz, 19 at 60\,MHz), though this has not been tested. The routed design's slowest path, 16.2\,ns at the slow corner, also fits a 60\,MHz clock (16.7\,ns), but the flow was only run at 50\,MHz.
 \item \textbf{JTAG with TDI and TDO in one scan.} JTAG runs on both chains (TMS and TCK from chain A, TDI or TDO on chain B), so a scan either sends TDI or captures TDO with TDI held at 1. Both together need a third stream; a second output stream on chain A's pair pin would provide it.
 \item \textbf{Not supported yet.} Clock stretching as an I\textsuperscript{2}C target; a \emph{loop} action for \sig{BRANCH} (repeat a block without the host); a CRC over Manchester lines with a reply gap (the gap needs a non-Manchester timed line).
 \item \textbf{I\textsuperscript{2}C target speed.} Tested up to 1\,MHz SCL. Faster, the ACK after a repeated START can be late, because the previous frame's status entry must first reach the return link (head-of-line blocking).
@@ -541,7 +556,7 @@ Folder or file & Content \\
 \sig{test/} & cocotb test bench (\sig{tb.v}, \sig{test.py}) for the RTL and the gate-level netlist \\
 \sig{sim/} & Test bench \sig{bench.h} and the 16 tests \sig{t\_*.cpp} \\
 \sig{sim/verilator/} & Adapter that runs the same tests on a Verilator model, for coverage \\
-\sig{formal/} & Formal harnesses and \sig{.sby} files for sixteen proofs \\
+\sig{formal/} & Formal harnesses and \sig{.sby} files for seventeen proofs \\
 \sig{lint/} & \sig{waivers.vlt}, the reviewed Verilator warnings \\
 \sig{scripts/} & \sig{run.sh} (every test, then synthesis), \sig{lint.sh}, \sig{coverage.sh}, \sig{sigrok\_check.py}, \sig{formal.sh}, \sig{synth\_ihp.sh} (IHP cell count and area), \sig{sta.sh} (timing estimate), \sig{docs.sh} (builds these PDFs) \\
 \sig{host/} & Python host library and its README \\

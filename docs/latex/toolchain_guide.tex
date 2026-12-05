@@ -265,13 +265,15 @@ A good habit: change the RTL, run the C++ suite (fast), and when something fails
 \item It runs every test with the settings it needs, then (unless \texttt{SKIP\_SYNTH=1}) synthesises the design to report its size.
 \end{enumerate}
 
-The tests are pin level: \file{sim/bench.h} sends instruction bytes over the RX pin at a chosen baud rate, decodes what comes back on TX, and lets each test model a real device on the pins (an SPI device, an I\textsuperscript{2}C controller, a USB host). Together they cover the classic protocols, the 16 standards of the standards guide, the CRC and reply, branching, streaming, all four SPI modes, plus 1,800 random programs and 600 random branch programs.
+The tests are pin level: \file{sim/bench.h} sends instruction bytes over the RX pin at a chosen baud rate, decodes what comes back on TX, and lets each test model a real device on the pins. With \texttt{PROEM\_LINK=qspi} it is the host of the v0.7.4 quad-SPI link instead: it straps LINK\_SEL at reset, clocks the bytes in four bits at a time, polls the results with \texttt{0x00} and waits on HOST\_FULL before each \texttt{DATA}; \texttt{PROEM\_QSPI\_HALF}, \texttt{PROEM\_QSPI\_JITTER} and \texttt{PROEM\_QSPI\_ABORT} set the SCK half period, random stretching and how often CS\_n is cut short. Every test runs on either link (an SPI device, an I\textsuperscript{2}C controller, a USB host). Together they cover the classic protocols, the 16 standards of the standards guide, the CRC and reply, branching, streaming, all four SPI modes, plus 1,800 random programs and 600 random branch programs.
 
 \subsection{Running it}
 
 \begin{lstlisting}
 cd /mnt/c/Users/Paul/Documents/ProEm
 SKIP_SYNTH=1 bash scripts/run.sh      # all tests, a few minutes
+QSPI_ALL=1 SKIP_SYNTH=1 bash scripts/run.sh   # also every test over the quad-SPI link
+PROEM_LINK=qspi ./build/t_spi 6       # one test over the quad-SPI link
 bash scripts/run.sh                    # tests, then synthesis area
 \end{lstlisting}
 Each check prints a line ending in \texttt{PASS} or \texttt{FAIL} with what was received, and each program ends with \texttt{ALL PASS} or \texttt{FAILED}. The script stops at the first failure.
@@ -748,7 +750,7 @@ Covers do the same job in the other direction: each cover must be \emph{reached}
 
 \section{The ProEm proofs}
 
-There are sixteen. The six below were the first; the ten added in November (the UART receiver, the control unit, the return path, the entry dispatcher with the frame buffer, and every frame chain counter) are described in \file{formal/README.md} and in the verification report, together with the mutation testing that measures how much each proof catches. All are unbounded: most use PDR, and MAIN and the watchdog use k-induction with proved helper invariants. Most take a few seconds; the CRC unit and the UART receiver take a few minutes.
+There are seventeen. The six below were the first; the ten added in November (the UART receiver, the control unit, the return path, the entry dispatcher with the frame buffer, and every frame chain counter) and the quad-SPI target of v0.7.4 are described in \file{formal/README.md} and in the verification report, together with the mutation testing that measures how much each proof catches. All are unbounded: most use PDR, and MAIN and the watchdog use k-induction with proved helper invariants. Most take a few seconds; the CRC unit and the UART receiver take a few minutes.
 
 \subsection{Host FIFO (\file{host\_fifo\_formal.sv})}
 Occupancy never exceeds the depth; \texttt{full} and \texttt{empty} match the count exactly; \texttt{flush} empties it; any value written comes out unchanged and in order. Covers: the FIFO fills; a tracked value travels the whole depth.
@@ -1015,7 +1017,7 @@ A \textbf{commit} is a snapshot of the whole project. A \textbf{remote} (\texttt
 bash scripts/lint.sh                     # Verilator -Wall
 SKIP_SYNTH=1 bash scripts/run.sh         # every pin-level test (CXXRTL)
 cd test && make -B && cd ..              # cocotb, RTL
-bash scripts/formal.sh                   # sixteen proofs (OSS CAD Suite)
+bash scripts/formal.sh                   # seventeen proofs (OSS CAD Suite)
 bash scripts/coverage.sh                 # Verilator coverage, report in build/cov
 python3 scripts/sigrok_check.py          # needs sigrok-cli and build/t_standards
 PDK_ROOT=~/pdk bash scripts/synth_ihp.sh typ_1p20V_25C   # cell count and area

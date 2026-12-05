@@ -21,14 +21,19 @@ module return_path_formal (
 	input logic b_valid,
 	input logic [3:0] b_len,
 	input logic [7:0] b_data,
-	input logic [3:0] events
+	input logic [3:0] events,
+	input logic link_take
 );
 
 (* anyconst *) logic [3:0] ratio;
+// Both host links: the UART, and the QSPI target taking bytes whenever it likes (link_take is free).
+(* anyconst *) logic qspi_mode;
 
 logic a_ready;
 logic b_ready;
 logic tx_serial;
+logic byte_avail;
+logic [7:0] byte_data;
 
 return_path #(
 	.RATIO_WIDTH(4)
@@ -43,21 +48,25 @@ return_path #(
 	.b_len(b_len),
 	.b_data(b_data),
 	.events(events),
+	.qspi_mode(qspi_mode),
+	.link_take(link_take),
 	.a_ready(a_ready),
 	.b_ready(b_ready),
-	.tx_serial(tx_serial)
+	.tx_serial(tx_serial),
+	.byte_avail(byte_avail),
+	.byte_data(byte_data)
 );
 
 logic started;
 
-// The byte stream between return_path and its uart_tx, read by the .sby script (connect after flatten). uart_tx_formal proves that
-// every byte accepted here goes out on tx_serial exactly; this proof checks that the accepted bytes are the right ones.
+// The byte stream leaving return_path, to its uart_tx or to the QSPI target, read by the .sby script (connect after flatten).
+// uart_tx_formal and qspi_target_formal prove that every byte taken here reaches the host exactly; this proof checks that the
+// taken bytes are the right ones, on either link.
 logic [7:0] peek_byte;
 logic peek_valid;
-logic peek_ready;
 logic byteTaken;
 
-assign byteTaken = peek_valid && peek_ready;
+assign byteTaken = peek_valid;
 
 // Both channels hold an entry steady until it is taken (entry_dispatch_formal proves the dispatcher does).
 logic aHeld;
@@ -68,6 +77,7 @@ logic [11:0] bLast;
 always_comb begin
 	assume (ratio != 0);
 `ifdef LINE_CHECK
+	assume (!qspi_mode);
 	// The bounded line check runs fast ratios so that several whole messages fit in its depth.
 	assume (ratio <= 4'd2);
 `endif
@@ -275,8 +285,36 @@ always_ff @(posedge clk or negedge rst_n) begin
 	end
 end
 
+// The QSPI target is given a byte steady until it takes it (qspi_target_formal assumes this).
+logic offerHeld;
+logic [7:0] offerLast;
+// Clocks a byte has been on offer without being taken.
+logic [7:0] offerAge;
+
+always_ff @(posedge clk or negedge rst_n) begin
+	if (!rst_n) begin
+		offerHeld <= 1'b0;
+		offerLast <= '0;
+		offerAge <= '0;
+	end else begin
+		offerHeld <= byte_avail && !byteTaken;
+		offerAge <= (byte_avail && !byteTaken) ? ((offerAge == 8'hFF) ? offerAge : offerAge + 1'b1) : 8'd0;
+		offerLast <= byte_data;
+	end
+end
+
 always_comb begin
 	if (started && rst_n) begin
+		if (offerHeld) begin
+			assert (byte_avail && byte_data == offerLast);
+		end
+		// On the QSPI link a byte leaves exactly when one is on offer and the target takes it, and the offer is the next byte.
+		if (qspi_mode) begin
+			assert (byteTaken == (byte_avail && link_take));
+			if (byte_avail) begin
+				assert (byte_data == peek_byte);
+			end
+		end
 		// Handshakes match the reference arbiter.
 		assert (a_ready == (accept && pick == 2'd0));
 		assert (b_ready == (accept && pick == 2'd1));
@@ -290,6 +328,9 @@ always_comb begin
 			assert (peek_byte == queue[0]);
 		end
 `ifdef LINE_CHECK
+		// Progress on the UART link (bounded): a byte on offer goes to the UART within one byte time (10 bits) of the one
+		// before it, so the return path never stalls with the UART idle.
+		assert (offerAge <= 8'd10 * {4'd0, ratio} + 8'd0);
 		// Bounded end-to-end check: the reference receiver on tx_serial sees the same bytes.
 		assert (lineQueued <= 3'd3);
 		if (rxDone) begin

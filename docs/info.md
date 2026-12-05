@@ -9,7 +9,10 @@ ProEm is a programmable protocol emulator. A host (the RP2040 on the Tiny Tapeou
 UART) sends instruction bytes on `ui[3]`; the chip configures two independent channels, A and B, and
 then sends and receives frames on the `uio` pins. Received data and a status byte for every frame go
 back to the host on `uo[4]`. These are the Tiny Tapeout UART pins, so the demo board's RP2040 connects
-the link to its USB serial port.
+the link to its USB serial port. With `ui[2]` held high while reset is released, the chip uses a
+quad-SPI host link instead (v0.7.4): SCK on `ui[0]`, CS_n on `ui[1]`, instructions on `ui[7:4]` and
+results on `uo[3:0]`, four bits each way per SCK cycle, fast enough to return a full-size 10BASE-T
+frame.
 
 Each channel is a frame chain (START, up to six headers, MAIN, END and a watchdog) behind a line
 codec, so the same hardware speaks UART, SPI (controller in all four modes, and target), I2C
@@ -24,7 +27,11 @@ PROFIBUS DP, Modbus RTU, DMX512, LIN, K-Line, SDI-12, SMBus/PMBus, MDIO, SD card
 
 ![Architecture](architecture_datasheet.png)
 
-The host link auto-bauds: the first byte after reset must be `0x55`. Every instruction is one opcode
+On the UART link the chip auto-bauds: the first byte after reset must be `0x55`. On the quad-SPI
+link (SPI mode 0, high nibble first, each SCK level at least 3 clocks, CS_n low 5 clocks before the
+first edge) no sync byte is needed; the host sends `0x00` (NOP) when idle, the chip sends `0x00`
+between messages, and the host checks HOST_FULL (`uo[4]` for A, `uo[5]` for B) before each `DATA`.
+Every instruction is one opcode
 byte `{OP[3:0], CH, N[2:0]}` followed by 0 to 4 operand bytes. The full instruction set is in
 `docs/protocol_emulator_isa.pdf`, and the design reference is `docs/protocol_emulator_design.pdf`.
 
@@ -68,8 +75,13 @@ inputs only.
    A is the controller (SCL on pad 2), channel B the target at 0x42 reading SDA on pad 0 and
    answering on pad 3.
 
-These loopbacks, a CRC-8 append and check between the channels, and the auto-baud and error
-checks are in `test/test.py` (cocotb), which runs on the RTL and on the gate-level netlist. The
+5. Quad-SPI link: hold `ui[2]` high and reset. Clock `F7 00 00 00` in on `ui[7:4]` (SCK `ui[0]`,
+   CS_n `ui[1]` low), then poll with `0x00`: `uo[3:0]` returns `C0 02` (bad instruction), then only
+   `0x00`. The SPI loopback of step 3 works the same over this link.
+
+These loopbacks, a CRC-8 append and check between the channels, the auto-baud and error checks,
+and the quad-SPI link (including a transaction cut short mid-byte) are in `test/test.py` (cocotb),
+which runs on the RTL and on the gate-level netlist. The
 full pin-level test suite for every standard is in `sim/` (`scripts/run.sh`).
 
 ## External hardware

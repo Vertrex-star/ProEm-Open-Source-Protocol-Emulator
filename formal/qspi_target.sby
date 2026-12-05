@@ -1,0 +1,25 @@
+[tasks]
+prove
+free
+cover
+
+[options]
+prove: mode prove
+free: mode prove
+cover: mode cover
+cover: depth 70
+
+[engines]
+prove: abc pdr
+free: abc pdr
+cover: smtbmc yices
+
+[script]
+~free: read -formal qspi_target.sv qspi_target_formal.sv
+free: read -formal -D FREE qspi_target.sv qspi_target_formal.sv
+prep -top qspi_target_formal
+memory_map
+
+[files]
+../src/primitives/qspi_target.sv
+qspi_target_formal.sv

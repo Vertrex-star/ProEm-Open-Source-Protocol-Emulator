@@ -13,12 +13,13 @@ method and how far each proof can be trusted.
 | `frame_buffer` | Same as above, plus commit and rollback: rollback discards exactly the uncommitted entries, committed entries survive, and reads only ever see committed entries | `abc pdr` |
 | `uart_tx` | Every frame is a start bit, 8 data bits LSB first, and a stop bit, each held for exactly the `clk_ratio` taken when the frame started, for every ratio from 1 to 15, with `clk_ratio` free to change on any clock (as `LINK` can); the line idles high and `tx_ready` is exact | `abc pdr` |
 | `uart_rx` | Against a reference host sending `0x55` then any bytes with any gaps: locks to the exact ratio, never passes the `0x55` on, delivers every later byte once, unchanged, in order, with no frame error. With the pin free: one event at a time, never on consecutive clocks, nothing before lock, rate fixed once locked. Ratios 1 to 4 (task `wide`: 1 to 7) | `abc pdr` |
+| `qspi_target` | v0.7.4 quad-SPI host link, against a reference host in SPI mode 0 with each SCK level 3 clocks (clk/6, the fastest allowed) or longer, CS_n raised at any point: every byte the host sends reaches the control unit exactly once and unchanged within 4 clocks of its last edge, never on consecutive clocks, half bytes dropped; every byte the return path offers is taken at once when the target holds none, and reaches the host exactly once, in order, with `0x00` only when nothing was waiting and a half-read byte sent again whole; OUT[3:0] changes only in the 3 clocks after an SCK rising edge or a CS_n edge (exact: 2 fails). Task `free`: with the pins unconstrained, no byte on consecutive clocks, nothing taken or delivered while the link is not selected | `abc pdr` |
 | `control_unit` | Against a second decoder written from the ISA: operand count of every opcode, `cfg_sel` and every field, START's alignment of VALUE, exactly one pulse per instruction on its own chain, DATA length and value, LINE, CLOCK, OUT and LINK kept until rewritten or cleared, `cmd_error` exactly when the ISA says, including the v0.7.2 length ranges (START CYC 0–8, HDR CYC 1–8, END LEN 1–16) | `abc pdr` |
-| `return_path` | Every byte handed to the UART is the next byte of the accepted messages in the ISA's two-byte format; handshakes match a round-robin reference arbiter; no source waits behind more than two messages; every link event is reported exactly once. Task `line` also decodes `tx_serial` (bounded, 50 clocks) | `abc pdr`, BMC |
+| `return_path` | On either host link: every byte handed on is the next byte of the accepted messages in the ISA's two-byte format; handshakes match a round-robin reference arbiter; no source waits behind more than two messages; every link event is reported exactly once. On the quad-SPI link a byte leaves exactly when one is offered and the target takes it, and the offer is held until then. Task `line` also decodes `tx_serial` (bounded, 50 clocks) and checks progress: a byte on offer goes to the UART within one byte time (exactly 10 bit times) | `abc pdr`, BMC |
 | `entry_dispatch` | With the real `frame_buffer`: every committed entry leaves exactly once, unchanged, in order, on the right port; one entry in flight, no idle clock while one waits; wire entries discarded only between a flush and the next status entry; `frame_mark` exactly once per status entry | `abc pdr` |
 | `branch_unit` | The two BRANCH rules behave as the ISA describes: compare with mask and value, hit and miss actions, read-back mismatch and CRC-result sources, rule 0 before rule 1, each rule acts at most once per frame, `stall`, `hit`, `branch_abort` and `line_watch` timing | `abc pdr` |
 | `crc_unit` | The 8-bit-per-clock update equals a bit-by-bit CRC of the configured width (1 to 16, any polynomial, any chunk of 1 to 8 bits), kept right aligned; `good` is exactly "register equals residue"; `crc_out` is the register top aligned, inverted when asked; feeding the register its own value top bit first always leaves zero; the configuration outputs match the last write | `abc pdr` |
-| `line_codec` | Entry accounting against a reference count: `tx_done` is never pulsed without an outstanding entry, at most four are ever outstanding, and once idle for three clocks every accepted entry has had exactly one `tx_done`, including entries dropped by any pattern of cancels; with DRIVE 00 no output enable is set; open drain only pulls low; the clock output is only enabled when the codec generates the clock | `abc pdr` |
+| `line_codec` | Entry accounting against a reference count: `tx_done` is never pulsed without an outstanding entry, at most four are ever outstanding, and once idle for three clocks every accepted entry has had exactly one `tx_done`, including entries dropped by any pattern of cancels; with DRIVE 00 no output enable is set; open drain only pulls low; the clock output is only enabled when the codec generates the clock. Task `sample` (v0.7.4): on an NRZ line with an ASYNC or RECOVER clock, for any divider, the codec samples exactly in the middle of every bit cell after an edge (half a bit after it, then every DIV clocks) and nowhere else, never on the clock of an edge, so no bit is skipped or read twice; it fails on v0.7.3, whose bit timer could sample a start bit twice | `abc pdr`, k-induction |
 | `start_router` | Against the ISA's ordering rule: headers from 1, the first unconfigured one ends the list, headers outside the group skipped; with in-order success at most one running block waits, and MAIN starts exactly when all have succeeded | `abc pdr` |
 | `first_counter` | START from the instruction's point of view: with VALUE aligned as the control unit does it, succeeds exactly when the last CYC bits on its pin equal VALUE in the chain's bit order; condition START; write START; reported value and push | `abc pdr` |
 | `header_counter` | Bit-by-bit compare in the chain's order; `fail` on the first wrong bit and never otherwise; ANY returns the received field as a plain number; SEEK waits without failing; write headers push at once | `abc pdr` |
@@ -39,8 +40,12 @@ names), and k-induction then closes in a few steps. A helper invariant is proved
 assertion, so it cannot make a proof pass that should fail. They sit inside `` `ifndef MUTATION ``
 so that mutation testing only counts faults caught by the spec properties.
 
-`return_path` also uses `connect` to read the byte stream between `return_path` and its `uart_tx`:
-there the spec is written against that interface, and `uart_tx_formal` proves the rest.
+`return_path` also uses `connect` to read the byte stream between `return_path` and its `uart_tx`
+or the quad-SPI target: there the spec is written against that interface, and `uart_tx_formal` and
+`qspi_target_formal` prove the rest. `line_codec`'s `sample` task reads the codec's sample strobe and
+its bit timer the same way, but works out the line's edges itself from the pins and LINE, so a codec
+that misjudged an edge cannot hide it; helper invariants tie the timer to the position in the bit
+cell and the codec's last line level to the harness's, and k-induction proves it in a second.
 
 ## Assumptions
 
@@ -59,7 +64,11 @@ still passes). The score per proof is in the verification report.
 ```sh
 python3 scripts/mutate.py                 # every proof, 16 faults each (takes hours)
 python3 scripts/mutate.py header_counter  # one proof; results in build/mutate/header_counter/
+python3 scripts/mutate.py qspi_target -n 120   # more faults for one proof
 ```
+
+`line_codec_sample` and `return_path_line` mutate against the `sample` and `line` tasks of
+`line_codec.sby` and `return_path.sby`.
 
 ## Size
 
@@ -87,5 +96,5 @@ results as an artifact.
 ## Not yet covered
 
 The integration of the frame chain, the channel and the chip core (covered by the pin-level suite,
-sigrok and coverage instead), and the line codec's bit-level timing (covered by every standards
-test at the pins). See the verification report for the full list.
+sigrok and coverage instead), and the line codec's bit-level timing apart from where an NRZ line is sampled (covered by every
+standards test at the pins). See the verification report for the full list.

@@ -135,6 +135,100 @@ class Link:
                 return
 
 
+# Quad-SPI host link (LINK_SEL = ui_in[2] high through reset): SCK ui_in[0], CS_n ui_in[1], IN[3:0] ui_in[7:4], OUT[3:0]
+# uo_out[3:0]. SPI mode 0, high nibble first, a byte every two SCK cycles in each direction; 0x00 means "nothing".
+SCK_PIN, CS_PIN, SEL_PIN = 0, 1, 2
+Q_HALF = 3  # SCK half period in clocks: SCK at clk/6, the fastest the link allows
+
+
+class QspiLink(Link):
+    def __init__(self, dut, channel=0):
+        super().__init__(dut, channel)
+        self.need = None
+        self.decoder = None
+        self.lock = False
+
+    def pins(self, sck, cs_n, nibble):
+        self.dut.ui_in.value = (nibble << 4) | (1 << RX_PIN) | (1 << SEL_PIN) | (cs_n << CS_PIN) | (sck << SCK_PIN)
+
+    def take(self, b):
+        """Decode with the host library's QspiReturn, so the library is tested against the chip too."""
+        if self.decoder is None:
+            self.decoder = ph.QspiReturn()
+        for e in self.decoder.feed([b]):
+            if e[0] == "link":
+                self.events.append(e[1])
+            elif e[0] == "status":
+                self.status[e[1]].append(e[2])
+            elif e[0] == "crc":
+                self.got[e[1]].append((14, e[2] | (e[3] << 1)))
+            else:
+                self.got[e[1]].append((e[2], e[3]))
+        self.need = self.decoder.head
+
+    async def transaction(self, out):
+        """One CS_n-low transaction: send the bytes in out, return the bytes read back."""
+        while self.lock:
+            await RisingEdge(self.dut.clk)
+        self.lock = True
+        back = []
+        self.pins(0, 0, 0)
+        await ClockCycles(self.dut.clk, 6)
+        for b in out:
+            hi = 0
+            for k, nib in enumerate(((b >> 4) & 15, b & 15)):
+                self.pins(0, 0, nib)
+                await ClockCycles(self.dut.clk, Q_HALF)
+                o = int(self.dut.uo_out.value) & 15
+                self.pins(1, 0, nib)
+                await ClockCycles(self.dut.clk, Q_HALF)
+                if k == 0:
+                    hi = o
+                else:
+                    back.append((hi << 4) | o)
+        self.pins(0, 0, 0)
+        await ClockCycles(self.dut.clk, Q_HALF)
+        self.pins(0, 1, 0)
+        await ClockCycles(self.dut.clk, 6)
+        self.lock = False
+        for b in back:
+            self.take(b)
+        return back
+
+    async def send(self, program):
+        for i in range(0, len(program), 16):
+            await self.transaction(program[i:i + 16])
+        await ClockCycles(self.dut.clk, 8)
+
+    async def monitor(self):
+        return
+
+    async def quiet(self, limit=200000):
+        """Poll with 0x00 until nothing has come back for a while (and no message is half read)."""
+        idle = 0
+        for _ in range(limit // 200):
+            back = await self.transaction([0] * 8)
+            idle = 0 if any(back) or self.need is not None else idle + 1
+            if idle > 6:
+                return
+
+
+async def power_on_qspi(dut):
+    cocotb.start_soon(Clock(dut.clk, 20, unit="ns").start())
+    dut.ena.value = 1
+    dut.ext_in.value = 0xFF
+    dut.loop_uart.value = 0
+    dut.loop_select.value = 0
+    dut.i2c_bridge.value = 0
+    link = QspiLink(dut)
+    link.pins(0, 1, 0)
+    dut.rst_n.value = 0
+    await ClockCycles(dut.clk, 10)
+    dut.rst_n.value = 1
+    await ClockCycles(dut.clk, 20)
+    return link
+
+
 async def power_on(dut):
     cocotb.start_soon(Clock(dut.clk, 20, unit="ns").start())
     dut.ena.value = 1
@@ -289,3 +383,52 @@ async def test_crc_append_and_check(dut):
         assert link.got[0] == [(8, payload[0]), (8, payload[1]), (8, crc_byte), (14, 2 | good)], f"channel A read {link.got[0]}"
         assert link.status[0] == [1], f"channel A status {link.status[0]}"
         assert link.status[1] == [1], f"channel B status {link.status[1]}"
+
+
+@cocotb.test()
+async def test_qspi_link(dut):
+    link = await power_on_qspi(dut)
+    assert int(dut.uio_oe.value) == 0, "outputs must be off after reset"
+    assert int(dut.uo_out.value) & 0x1F == 0, f"quad-SPI idle: OUT[3:0] and HOST_FULL_A low, got uo_out={int(dut.uo_out.value):08b}"
+    back = await link.transaction([0] * 4)
+    assert back == [0, 0, 0, 0], f"an idle link reads 0x00, got {back}"
+    await link.send([0xF7, 0, 0, 0])
+    await link.quiet()
+    dut._log.info(f"link events {link.events}")
+    assert link.events and (link.events[0] & 2), f"an invalid BRANCH index (7) should give cmd_error, got {link.events}"
+    # SPI loopback from chain A to chain B, programmed and read back over the quad-SPI link.
+    dut.loop_select.value = 1
+    link.events = []
+    link.channel = 1
+    await link.send(link.order(1) + link.line(0, 0) + link.clock(SYNC, 0, 2, 0) + link.start(0, 0, 0, 0, 6) + link.main(16, 0, 0, 0, 0) + link.run(0))
+    link.channel = 0
+    await link.send(link.order(1) + link.line(0, 0) + link.clock(GENERATE, 4, 2, 0, 0) + link.out(3, 0) + link.start(0, 0, 0, 1) + link.main(16, 1) + link.data(8, 0xA5) + link.data(8, 0x3C) + link.run(0))
+    await ClockCycles(dut.clk, 400)
+    await link.quiet()
+    dut._log.info(f"B read {link.got[1]}, status A {link.status[0]}, B {link.status[1]}")
+    assert link.got[1] == [(8, 0xA5), (8, 0x3C)], f"channel B read {link.got[1]}"
+    assert link.status[0] == [1], f"channel A status {link.status[0]}"
+    assert link.status[1] == [1], f"channel B status {link.status[1]}"
+
+
+@cocotb.test()
+async def test_qspi_cut_short(dut):
+    """CS_n raised half-way through a byte: the chip drops the half instruction byte and resends the half-read result byte."""
+    link = await power_on_qspi(dut)
+    await link.send([0xF7, 0, 0, 0])
+    await ClockCycles(dut.clk, 100)
+    # Read only the high nibble of the first result byte, then raise CS_n.
+    link.pins(0, 0, 0)
+    await ClockCycles(dut.clk, 6)
+    link.pins(0, 0, 0)
+    await ClockCycles(dut.clk, Q_HALF)
+    first_hi = int(dut.uo_out.value) & 15
+    link.pins(1, 0, 0)
+    await ClockCycles(dut.clk, Q_HALF)
+    link.pins(0, 0, 0)
+    await ClockCycles(dut.clk, Q_HALF)
+    link.pins(0, 1, 0)
+    await ClockCycles(dut.clk, 6)
+    assert first_hi == 0xC, f"the event message starts 0xC0, read high nibble {first_hi:X}"
+    await link.quiet()
+    assert link.events and (link.events[0] & 2), f"the cut-short message must be resent whole, got events {link.events}"

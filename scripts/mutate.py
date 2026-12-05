@@ -45,13 +45,18 @@ DEEP_TIMEOUT = 90
 # Proofs whose .sby connect lines only feed helper invariants; for the others (return_path) the connected signals are the
 # interface the spec is written against, so they stay.
 HELPER_PEEKS = {"watchdog", "main_counter"}
+# Proofs run from another proof's .sby: name -> (.sby file, task, tags of that task).
+SBY_TASK = {"line_codec": ("line_codec", "prove", ("base",)), "line_codec_sample": ("line_codec", "sample", ("check",)),
+	"return_path_line": ("return_path", "line", ())}
 PROOFS = {
 	"host_fifo": ("host_fifo", 20),
 	"frame_buffer": ("frame_buffer", 20),
 	"uart_tx": ("uart_tx", 40),
+	"qspi_target": ("qspi_target", 40),
 	"branch_unit": ("branch_unit", 12),
 	"crc_unit": ("crc_unit", 8, "pdr"),
 	"line_codec": ("line_codec", 16),
+	"line_codec_sample": ("line_codec", 16),
 	"watchdog": ("watchdog", 24),
 	"start_router": ("start_router", 2),
 	"first_counter": ("first_counter", 14),
@@ -60,6 +65,7 @@ PROOFS = {
 	"main_counter": ("main_counter", 8, "smtbmc yices"),
 	"entry_dispatch": ("entry_dispatch", 16),
 	"return_path": ("return_path", 40),
+	"return_path_line": ("return_path", 40, "smtbmc yices"),
 	"uart_rx": ("uart_rx", 46),
 	"control_unit": ("control_unit", 14),
 }
@@ -70,8 +76,8 @@ def mutation_read(lines):
 	return [l.replace("read -formal", "read -formal -D MUTATION", 1) if l.startswith("read ") else l for l in lines]
 
 
-def parse_sby(path):
-	"""Return the [script] lines for the prove task and the [files] list of a .sby file."""
+def parse_sby(path, task="prove", tags=()):
+	"""Return the [script] lines for one task (prove unless named) and the [files] list of a .sby file."""
 	sections = {}
 	current = None
 	for line in open(path):
@@ -86,9 +92,9 @@ def parse_sby(path):
 	script = []
 	for line in sections.get("script", []):
 		m = re.match(r"^(~?)(\w+):\s*(.*)$", line)
-		if m and m.group(2) in ("prove", "cover", "line", "wide"):
-			neg, task, rest = m.groups()
-			if (task == "prove") != (neg == "~"):
+		if m and m.group(2) in ("prove", "cover", "line", "wide", "free", "prove_8", "prove_chip", "sample", "sample_cover", "base", "check"):
+			neg, name, rest = m.groups()
+			if (name == task or name in tags) != (neg == "~"):
 				script.append(rest)
 			continue
 		if line.strip():
@@ -119,14 +125,27 @@ def module_name(workdir, script, files, base):
 	return base
 
 
-def list_mutations(workdir, script, mod, n, seed):
+def in_lines(mutation, ranges):
+	"""True if the mutation's -src points into one of the (first, last) line ranges of the module's file."""
+	for m in re.finditer(r"-src \S+?\.sv:(\d+)\.", mutation):
+		line = int(m.group(1))
+		if any(a <= line <= b for a, b in ranges):
+			return True
+	return False
+
+
+def list_mutations(workdir, script, mod, n, seed, ranges=None):
 	prep = mutation_read([l for l in script if l.startswith("read") or l.startswith("prep")])
 	esc = mod.replace("\\", "\\\\").replace("$", "\\$")
-	ys = "\n".join(prep + ["mutate -list %d -seed %d -none -o mutations.txt %s" % (n, seed, esc)])
+	# With line ranges, list many and keep the first n that fall in them (plus the -mode none baseline).
+	ys = "\n".join(prep + ["mutate -list %d -seed %d -none -o mutations.txt %s" % (n * 40 if ranges else n, seed, esc)])
 	open(os.path.join(workdir, "list.ys"), "w").write(ys)
 	run(["yosys", "-q", "-s", "list.ys"], workdir, 300)
 	path = os.path.join(workdir, "mutations.txt")
-	return [l.strip() for l in open(path) if l.strip()] if os.path.exists(path) else []
+	muts = [l.strip() for l in open(path) if l.strip()] if os.path.exists(path) else []
+	if ranges:
+		muts = [m for m in muts if m.startswith("mutate -mode none")][:1] + [m for m in muts if in_lines(m, ranges)][:n - 1]
+	return muts
 
 
 def write_sby(path, mode, depth, script_lines, files, engine="abc bmc3"):
@@ -206,6 +225,7 @@ def main():
 	ap.add_argument("--seed", type=int, default=1)
 	ap.add_argument("--depth", type=int, default=0)
 	ap.add_argument("--retry", action="store_true", help="only reclassify the entries marked error in an earlier run")
+	ap.add_argument("--lines", default="", help="only faults in these source lines of the module, e.g. 209-235,268-291")
 	args = ap.parse_args()
 	todo = args.proofs or list(PROOFS)
 	os.makedirs(OUT, exist_ok=True)
@@ -221,12 +241,14 @@ def main():
 		else:
 			shutil.rmtree(workdir, ignore_errors=True)
 			os.makedirs(workdir)
-		script, files = parse_sby(os.path.join(FORMAL, proof + ".sby"))
+		sby_name, sby_task, sby_tags = SBY_TASK.get(proof, (proof, "prove", ()))
+		script, files = parse_sby(os.path.join(FORMAL, sby_name + ".sby"), sby_task, sby_tags)
 		files = [os.path.normpath(os.path.join(FORMAL, f)) for f in files]
 		for f in files:
 			shutil.copy(f, workdir)
 		mod = module_name(workdir, script, files, base)
-		muts = [m for _, m in previous] if previous else list_mutations(workdir, script, mod, args.n, args.seed)
+		ranges = [tuple(int(x) for x in part.split("-")) for part in args.lines.split(",") if part] or None
+		muts = [m for _, m in previous] if previous else list_mutations(workdir, script, mod, args.n, args.seed, ranges)
 		earlier = {m: r for r, m in previous}
 		counts = {"killed": 0, "equivalent": 0, "bounded": 0, "survived": 0, "unresolved": 0, "timeout": 0, "error": 0}
 		log = open(os.path.join(workdir, "results.txt"), "w")
