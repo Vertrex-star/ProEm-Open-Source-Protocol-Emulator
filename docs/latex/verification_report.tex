@@ -42,6 +42,8 @@ The first edition of this report (17 October) signed off v0.7.1: lint, synthesis
 
 \textbf{Revised for v0.7.2.} Following these findings, v0.7.2 fixes five of the seven in the RTL; the other two need no change (Section~\ref{sec:fixes}). Every proof was re-run on v0.7.2, the UART transmitter's proof now lets the divider change on any clock, the receiver is proved from 1 clock per bit, and the full pin-level regression passes, with two new checks. The project now uses 8 $\times$ 4 tiles. The \sig{gds} workflow built that layout on 27 November, and rebuilt it the same day after the host UART moved to the Tiny Tapeout UART pins: 26,069 cells at 32.4\,\% utilisation, timing met at every corner with 4.76\,ns of setup slack at the slow corner, DRC, antenna and LVS clean, and the gate-level tests pass on it (figures in \sig{gds/README.md}). The place-and-route results in Part~\ref{part:signoff} are those of v0.7.1 at 6 $\times$ 4.
 
+\textbf{Revised for v0.7.4.} v0.7.4 adds a quad-SPI host link, chosen by a pin at reset (Section~\ref{sec:v074}). Its target block has a new formal proof (the seventeenth) with no survivors in 119 mutations; the return path's proof now covers both links; and the whole pin-level suite was run a second time over the new link. That rerun found a real bug in the line codec, present since the first version: an ASYNC or RECOVER receiver could read a start bit twice when its edge fell on one particular clock of the free-running bit timer, once in \sig{DIV} frames. It is fixed, and a new formal property and a new test cover it. The layout of v0.7.4 has not been built yet.
+
 \textbf{Revised for v0.7.3.} v0.7.3 deepens the buffers (64-entry frame buffer, 32-entry host FIFO, per channel) and adds full SWD and JTAG hosts built from existing instructions, each with a pin-level test against a target model. The FIFO proofs now also run at depth 8 and at the chip's own depths, the full regression passes, and the timing cost of the deeper buffers is estimated in Section~\ref{sec:v073}. The v0.7.3 layout has not been built yet: the layout figures above are for v0.7.2. Section~\ref{sec:ai} states how AI tools were used and how their output was checked.
 \end{abstract}
 
@@ -54,17 +56,21 @@ Check & What was run & Result \\
 \midrule
 RTL & v0.7.2: five corrections (Section~\ref{sec:fixes}) and a description in each file header & changed \\
 New proofs & Ten harnesses (Section~\ref{sec:new}): \sig{uart\_rx}, \sig{control\_unit}, \sig{return\_path}, \sig{entry\_dispatch} with \sig{frame\_buffer}, \sig{start\_router}, \sig{first\_counter}, \sig{header\_counter}, \sig{main\_counter}, \sig{end\_counter}, \sig{watchdog} & \pass{} 10/10 \\
-All proofs & Sixteen proofs, prove and cover tasks (\sig{scripts/formal.sh}) & \pass{} 16/16 \\
+All proofs & Sixteen proofs, prove and cover tasks (\sig{scripts/formal.sh}); seventeen from v0.7.4 & \pass{} 16/16 \\
 Long tasks & \sig{uart\_rx} over ratios 1 to 7, and the return path decoded at the serial pin (\sig{FORMAL\_DEEP=1}), on v0.7.2 & \pass{} \\
 Gate level & cocotb suite on the v0.7.2 RTL (6/6); the gate-level run on the 8 $\times$ 4 netlist is the \sig{gl\_test} job & \pass{} RTL \\
 Mutation testing & 211 planted faults over fifteen proofs, 186 of 203 behaviour-changing ones killed, every survivor reviewed (\sig{scripts/mutate.py}, Section~\ref{sec:mutation}; the CRC unit not completed) & 91.6\,\% killed \\
-Regression & Full \sig{scripts/run.sh} and lint on v0.7.2, with auto-baud at 1 clock per bit and the new \sig{cmd\_error} checks added & \pass \\
+Regression & Full \sig{scripts/run.sh} and lint on v0.7.2, and again on v0.7.3 (35 test groups, cocotb 6/6), with auto-baud at 1 clock per bit and the new \sig{cmd\_error} checks added & \pass \\
 Findings & Seven observations (Section~\ref{sec:flags}); five fixed in v0.7.2, two need no change & \fixed \\
 Layout & 8 $\times$ 4 tiles, built by the \sig{gds} workflow: timing met at all three corners (4.76\,ns slow-corner setup slack), DRC, antenna and LVS clean, gate-level tests pass; rebuilt after the host UART moved to the Tiny Tapeout UART pins & \pass{} v0.7.2 \\
 v0.7.3 RTL & Deeper buffers: frame buffer 16 to 64 entries, host FIFO 8 to 32; the frame chain's in-flight counters now sized from the depth, after the regression caught an overflow (Section~\ref{sec:v073}) & changed \\
 FIFO proofs & \sig{host\_fifo} and \sig{frame\_buffer}: every property by PDR at depths 4 and 8; occupancy, commit point and flags by k-induction at 32 and 64 & \pass{} \\
 SWD, JTAG & \sig{t\_swd} (11 checks) and \sig{t\_jtag} (7 checks) against target models, four clock rates each & \pass{} \\
 v0.7.3 layout & Needs a new \sig{gds} run; synthesis and timing estimates in Section~\ref{sec:v073} & pending \\
+v0.7.4 RTL & Quad-SPI host link (\sig{qspi\_target}, strap, pin map) and the ASYNC sampling fix in \sig{line\_codec} (Section~\ref{sec:v074}) & changed \\
+v0.7.4 proofs & \sig{qspi\_target} (prove, free, cover; also at 2 clocks per SCK level); \sig{return\_path} on both links; \sig{line\_codec} task \sig{sample}; all seventeen proofs re-run & \pass{} 17/17 \\
+v0.7.4 mutation & \sig{qspi\_target} 119 faults: 115 killed, 4 equivalent, none survived; \sig{return\_path} re-run: the one QSPI-handshake survivor killed after the harness was strengthened; \sig{return\_path\_line}: a progress check added, 12 of 13 killed (the 13th killed by \sig{prove}); \sig{line\_codec\_sample} 24 targeted faults: 17 caught (15 by the bounded check, 2 only by the unbounded proof), 7 outside the property (Manchester) & \pass{} \\
+v0.7.4 regression & Every test on the UART link (34 groups, 18 random seeds), every test again over quad SPI (\sig{QSPI\_ALL=1}: 31 groups, every seed), \sig{t\_qspi} at four SCK rates, \sig{t\_qspi} also on Verilator (every line of \sig{qspi\_target} covered), cocotb 8/8 on the RTL and on the synthesised CMOS5L netlist, lint & \pass{} \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -105,6 +111,44 @@ Worst register-to-register path & 8.47\,ns & -- & 8.89\,ns \\
 \end{center}
 
 Timed on their own, the frame buffer's longest path grows from 2.5 to 2.9\,ns and the host FIFO's from 2.7 to 3.3\,ns. Without fanout buffering a pointer bit drives up to 215 multiplexer inputs, so the flow's buffering matters here. Wires add delay to every path after routing, and v0.7.2 had 4.76\,ns of slack at the slow corner, so positive slack is expected; it is not claimed until the \sig{gds} workflow has been run on v0.7.3. If it falls short, the read multiplexer can be split into a registered 16-way stage and a 4-way stage (one clock of latency, with the FIFO proofs re-run), or the frame buffers moved into an IHP SRAM macro. About 1,800 more flip-flops also mean a larger clock tree, more hold buffers, and an estimated 13 to 15\,mW typical instead of 10.5\,mW.
+
+\section{v0.7.4: a quad-SPI host link, and a bug it shook out}\label{sec:v074}
+
+\subsection{The link}
+
+The UART pins move one bit per baud period with a start and a stop bit per byte, so at the fastest return rate (4 clocks per bit) one host entry takes 80 clocks, and a 10BASE-T frame overflows after about 120 bytes. v0.7.4 adds a second host link, chosen by \sig{ui[2]} as reset is released: SPI mode 0 with four lanes each way (\sig{ui[7:4]} in, \sig{uo[3:0]} out, SCK on \sig{ui[0]}, CS\_n on \sig{ui[1]}). It carries the same instruction bytes and the same return messages, so nothing above the link changes, and with \sig{ui[2]} low the chip is v0.7.3 on the same pins. The pins were chosen so that every group lands on consecutive GPIOs of the demo board's RP2040, which its PIO needs.
+
+The new block, \sig{qspi\_target}, synchronises SCK, CS\_n and the input lanes through one shared two-flop synchroniser and runs on the system clock. It keeps two output bytes, the one on the lanes and the next, so the return path is never held up and a message's two bytes are always ready back to back; it sends \texttt{0x00} when nothing waits, which no message can start with; and it resends a byte whose transfer CS\_n cut short, and drops a half-received one. The host checks HOST\_FULL before each \sig{DATA}.
+
+\subsection{Formal proof}
+
+\sig{formal/qspi\_target\_formal.sv} pairs the RTL with a reference host that clocks at the fastest legal rate or slower (each SCK level at least 3 clocks; CS\_n set up 5 clocks before the first edge and high at least 5 clocks; lanes changed only after a rising edge), may raise CS\_n anywhere, and sends any bytes. A reference receiver and a two-entry queue of the bytes the target took give the spec:
+\begin{itemize}
+\item every whole byte the host sends reaches the control unit exactly once, unchanged and in order, within 4 clocks of its last edge, never on two consecutive clocks; a cut-short byte never arrives;
+\item a byte the return path offers is taken at once when the target holds none (so the return path never waits on an idle link), and only when offered;
+\item every byte the host reads is the next taken byte, or \texttt{0x00} only when nothing was waiting at the start of that byte; a byte cut short is read again whole;
+\item OUT[3:0] changes only in the 3 clocks after an SCK rising edge or a CS\_n edge and is steady otherwise; with 2 instead of 3 the proof fails, so the figure in the ISA's timing table is exact;
+\item with the link not selected nothing is taken or delivered.
+\end{itemize}
+The \sig{free} task drops every assumption about the host and keeps the properties that must hold whatever the pins do (no byte on consecutive clocks, nothing taken unless offered, nothing moves when not selected). PDR proves all three tasks in seconds; the proof also passes with 2 clocks per SCK level, so the 3-clock rule has a clock of margin in the logic. Covers reach a received \texttt{0xA5}, two queued bytes, an idle \texttt{0x00} and a byte resent after a cut-short transaction.
+
+The return path's harness gained the other side of the contract: on the quad-SPI link a byte leaves exactly when one is offered and the target takes it, and the offer is held until then (the assumption \sig{qspi\_target}'s proof makes). Mutation testing found this was needed. The first run of 39 faults left one survivor that forced the take signal high, which the harness did not check; with the new assertion it is killed. The two remaining survivors, a stuck UART output and a stuck divider bit, are in the UART line, which the \sig{line} task checks; they are now mutated against that task too (\sig{return\_path\_line}). Its first run exposed a second gap: nothing required the return path to make progress, so three faults that stopped the UART ever taking a byte (its ready input stuck low, or the UART-link gate stuck off) survived, because a link that sends nothing breaks no safety property. The \sig{line} task now also checks that a byte on offer goes to the UART within one byte time, and the bound is exact: 10 bit times passes and nothing smaller is needed. On the rerun, 12 of 13 faults in the UART sender's wiring and the link select are killed; the 13th is the quad-SPI take term, which this UART-only task cannot see and the \sig{prove} task kills, as it kills every fault in the link-select line. One fault forcing the UART gate on in quad-SPI mode survives both: the UART then transmits, but on that link its pin carries HOST\_FULL\_A instead, so nothing changes at the chip's pins.
+
+\subsection{Simulation over both links}
+
+The bench gained a quad-SPI host model (\sig{PROEM\_LINK=qspi}): it straps LINK\_SEL, clocks instructions in, polls with \texttt{0x00}, decodes the lanes into the same messages, and waits on HOST\_FULL before each \sig{DATA}. It can stretch SCK at random and raise CS\_n part-way through a byte. Every pin-level test was then run on both links. \sig{t\_qspi} adds the link's own checks at SCK = clk/6, /8, /16 and /40: an idle link reads only \texttt{0x00}; 10BASE-T frames of 64 to 369 bytes and a full 1,518-byte frame come back whole at clk/6 and clk/8, and at slower rates the overflow is reported; with CS\_n cut short in one transaction in three (about half of them mid-byte) and SCK stretched by up to 4 clocks at random, a program and four frames still arrive intact; and 64 bytes stream through the 32-entry host FIFO into a running UART frame with the host held off by HOST\_FULL and nothing dropped. Three planted faults in the target (no resend, swapped nibbles, a byte completed every edge) each fail five of its checks. Two cocotb tests drive the real Tiny Tapeout pins, decoding with the host library's \sig{QspiReturn}: a link test with an SPI loopback, and a transaction cut short after one nibble. All eight cocotb tests pass on the RTL and on the netlist from \sig{synth\_ihp.sh} simulated with the CMOS5L cell models (functionally, with the cells' timing checks removed, which Icarus cannot run); the gate-level run on the routed netlist is the \sig{gds} workflow's. \sig{t\_qspi} also passes on Verilator, the second simulator, and on its own covers every line of \sig{qspi\_target.sv}.
+
+Moving to the faster link exposed three timing assumptions in the bench and tests, none in the chip: the bench counted its own polling as ``busy'', so it waited out whole poll transactions (512 clocks at clk/16) between program chunks and a running frame underran; \sig{t\_stream} waited a fixed time that only the slow UART made long enough; and a frame's status can reach the host before its last entry has left the pin (known since the SWD work), which at 160 clocks per bit needed a longer wait.
+
+\subsection{The bug: a start bit read twice}
+
+Rerun over quad SPI, \sig{t\_crc}'s random CRC loop failed 10 of 60 runs; on the UART link it passed every time. In each failure the receiving channel's capture was the transmitted bits shifted by one, with a leading 0. The cause was in the line codec, not in the new link. On an NRZ line with an ASYNC or RECOVER clock, the bit timer runs freely while the line is idle and an edge restarts it at 1; the sample strobe fires when the count equals half a bit. If the start bit's edge arrived on the very clock the free-running count reached half a bit, the strobe fired on that clock with the line already low, START matched at the edge, and the restarted timer then sampled the start bit again half a bit later as MAIN's first bit. The chance is one in \sig{DIV} per frame start. Every test had passed only because its timing was deterministic and never landed on that clock; the quad-SPI host shifted when each program finished, and with it the phase.
+
+The fix is one term: no strobe on the clock of an edge (\sig{(rxCount == half) \&\& !aEdge}). A new \sig{sample} task in \sig{line\_codec.sby} proves, for any divider, that such a line is sampled exactly in the middle of every bit cell after an edge (half a bit after it, then every \sig{DIV} clocks) and nowhere else, never on an edge clock, so no bit is skipped or read twice; on v0.7.3's line codec it fails at once with this exact trace. Helper invariants tie the bit timer to the position in the cell and the codec's last line level to the harness's, and the proof closes by k-induction in about a second. The harness works out the line's edges itself, from the pins and the \sig{LINE} fields: a first version read the codec's own edge flag, and a mutation that broke that flag (the previous level stuck at 1, so every low clock counted as an edge) survived, because the property was then checked against the codec's wrong idea of an edge. With independent edges that mutation fails at once. A second weakness came out the same way: the first property only said no sample comes early, and a fault that moved the timer's wrap point (so a later bit could be skipped) survived; the property now requires a sample in every bit cell. Mutation testing of this task is aimed at the sampling logic itself (the strobe, the edge detection and the NRZ branch of the bit timer, with \sig{mutate.py --lines}): 24 faults, of which 15 are killed by the bounded check and 2 more (faults in the timer's wrap point that only show with \sig{DIV} of 8,192 or more, beyond a bounded check's reach) make the unbounded proof itself fail; the other 7 are in the Manchester terms of the strobe, which this property does not cover, and the proof passes on them as it should. Every fault in the NRZ sampling logic is caught. \sig{t\_uart} now sends a byte with its start edge at every one of the 40 phases of the timer: v0.7.3 misreads exactly one, v0.7.4 none. The random CRC loop passes 200 of 200 runs on both links.
+
+\subsection{Cost}
+
+With the same synthesis flow as Section~\ref{sec:v073} (slow corner, fanout buffered, no wires), v0.7.4 is 24,687 cells and 471,651\,$\mu$m$^2$ against v0.7.3's 24,557 and 467,386: 130 cells, 0.9\,\% of the area. The worst register-to-register path is 8.92\,ns against 8.89 (within ABC's run-to-run variation) and is not in the new block: every path into or out of its 45 registers is under 1.8\,ns. The routed result waits for the \sig{gds} run.
 
 \section{Why more formal, and why this method}
 
@@ -293,7 +337,7 @@ The fixed transmitter also removes the one assumption in Table~\ref{tab:assume} 
 \section{Running it}
 
 \begin{lstlisting}
-bash scripts/formal.sh                  # 16 proofs: prove, cover, FIFOs also at 8 and 32/64
+bash scripts/formal.sh                  # 17 proofs: prove, cover, FIFOs also at 8 and 32/64
 FORMAL_DEEP=1 bash scripts/formal.sh    # also the two long tasks
 cd formal && sby -f main_counter.sby    # one proof, all its tasks
 python3 scripts/mutate.py               # mutation testing, every proof (hours)
@@ -507,7 +551,7 @@ None of them changes how the chip behaves for a standard in the guide. The first
 bash scripts/lint.sh                     # Verilator -Wall
 bash scripts/run.sh                      # every pin-level test, then synthesis
 cd test && make && cd ..                 # cocotb, RTL
-bash scripts/formal.sh                   # sixteen proofs (OSS CAD Suite)
+bash scripts/formal.sh                   # seventeen proofs (OSS CAD Suite)
 bash scripts/coverage.sh                 # Verilator coverage, report in build/cov
 python3 scripts/sigrok_check.py          # needs sigrok-cli and build/t_standards
 PDK_ROOT=~/IHP-Open-PDK bash scripts/synth_ihp.sh typ_1p20V_25C

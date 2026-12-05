@@ -62,20 +62,20 @@ A(f'<rect width="{W}" height="{H}" fill="{C["bg"]}"/>')
 
 T(60,80,"ProEm · Protocol Emulator ASIC",48,w=700,anchor="start",fam="disp")
 T(W-60,72,"Paul Vincent Bezzina  |  Open Source Protocol Emulator",20,C["muted"],anchor="end",w=500)
-T(60,118,"Full architecture · ISA v0.7.3 · IHP 130 nm through Tiny Tapeout (8 × 4 tiles) · 50 MHz system clock",20,C["muted"],anchor="start")
+T(60,118,"Full architecture · ISA v0.7.4 · IHP 130 nm through Tiny Tapeout (8 × 4 tiles) · 50 MHz system clock",20,C["muted"],anchor="start")
 
 rect(300,160,2100,1300,"none",C["muted"],r=16,sw=1.6,dash="10 7")
 T(322,190,"CHIP · protocol_emulator",15,C["muted"],anchor="start",w=500,fam="mono")
 
-box(40,220,220,1220,"RP2040",["host / demo board","","sends ISA bytes","0x55 first (auto-baud)","","programs a frame:","START · HDR · MAIN","END · LINE · CLOCK","OUT · RUN","","loads write data","with DATA","","receives host entries,","frame status and","link events","","both links are UART;","PIO for a fast return"],"plain",28,14)
+box(40,220,220,1220,"RP2040",["host / demo board","","sends ISA bytes","on either host link","","programs a frame:","START · HDR · MAIN","END · LINE · CLOCK","OUT · RUN","","loads write data","with DATA","","receives host entries,","frame status and","link events","","link chosen at reset:","UART pins (0x55 first)","or quad SPI from PIO"],"plain",28,14)
 box(2440,220,320,1220,"Bus & pads",["pin_in[7:0] → chip","","per channel, each with","an output enable:","data · pair (D−)","clock · select","","open drain: enable","pulls the pad low","","bidirectional pads","(SDA, SCL, D+, D−)","are read back","through pin_in","","UART · SPI · I²C · PS/2","10BASE-T · USB LS · CAN"],"plain",28,14)
 
-box(330,220,290,120,"UART receiver",["auto-baud on 0x55 (8 bit times)","8N1 → byte + valid","rx_error on a low stop bit"],"cf",20)
-box(330,380,290,300,"Control unit",["ISA v0.7.3 decoder","opcode · CH · N + 0–4 operands","","registered cfg bus → chain A / B","RUN · HALT · CLEAR pulses","DATA → host FIFO · BRANCH: rules,","CRC set-up and reply pattern","LINE · CLOCK · OUT per channel","LINK divider for the return","cmd_error on bad BRANCH / HDR"],"cf",22)
-box(330,1250,290,180,"Return path",["round robin: A · B · link events","2-byte messages","{10 C 0 len} + value","len 14 = CRC result","len 15 = frame status","UART TX at the LINK rate"],"gold",22)
-line([(262,280),(328,280)],C["cf"]); labbg(295,270,"rx_serial",C["cf"])
+box(330,220,290,120,"UART RX  ·  quad-SPI target",["UART: auto-baud on 0x55, 8N1","quad SPI (v0.7.4): 4 lanes each way,","SCK ≤ clk/6 · ui[2] picks one at reset"],"cf",19,12.5)
+box(330,380,290,300,"Control unit",["ISA v0.7.4 decoder","opcode · CH · N + 0–4 operands","","registered cfg bus → chain A / B","RUN · HALT · CLEAR pulses","DATA → host FIFO · BRANCH: rules,","CRC set-up and reply pattern","LINE · CLOCK · OUT per channel","LINK divider for the return","cmd_error on bad BRANCH / HDR"],"cf",22)
+box(330,1250,290,180,"Return path",["round robin: A · B · link events","2-byte messages","{10 C 0 len} + value","len 14 = CRC result","len 15 = frame status","UART TX at the LINK rate","or quad-SPI OUT[3:0]"],"gold",22)
+line([(262,280),(328,280)],C["cf"]); labbg(295,270,"RX · IN",C["cf"])
 line([(475,340),(475,378)],C["cf"])
-line([(328,1340),(262,1340)],C["gold"]); labbg(295,1330,"tx_serial",C["gold"])
+line([(328,1340),(262,1340)],C["gold"]); labbg(295,1330,"TX · OUT",C["gold"])
 
 box(2170,220,200,120,"Input pipeline",["2 synchroniser flops","+ 1 register per pin","→ pins[7:0]"],"rx",20,13)
 line([(2438,280),(2372,280)],C["rx"]); labbg(2405,270,"pin_in",C["rx"])
@@ -150,7 +150,7 @@ for i,(c,t2,d) in enumerate(leg):
     line([(x,ly),(x+50,ly)],c,arrow=False,dash=d,sw=2.6); T(x+62,ly+5,t2,15,C["ink"],anchor="start")
 
 T(60,1558,"Verified end to end at pin level",28,w=700,anchor="start",fam="disp")
-T(430,1558,"every test sends ISA bytes to the chip, drives or models the real lines, and reads results back over the return UART",16,C["muted"],anchor="start")
+T(430,1558,"every test sends ISA bytes to the chip, drives or models the real lines, and reads results back, over the UART link and again over quad SPI",16,C["muted"],anchor="start")
 cards=[("UART",["ASYNC timer · NRZ","RX from a sender 2 % off rate","TX on the other channel"],"rx"),
  ("SPI",["GENERATE SCK and chip select","full duplex on two channels","target mode on SYNC"],"rx"),
  ("I²C",["controller: S / Sr / P, stretching","target at 0x42: branch on R/W","controller ↔ target on one chip"],"cf"),
@@ -166,7 +166,7 @@ T(60,1744,"plus 16 more standards, receive and transmit: RS-232/422/485 · MIDI 
 T(60,1768,"and 1,800 random programs, 600 random branch programs, 60 random CRCs chip to chip, full SWD host and JTAG on both channels (added after the RTL froze), streaming and underrun, control tests: auto-baud, HALT, CLEAR, LINK, watchdog, error flags",15,C["muted"],anchor="start")
 
 T(60,1806,"Where the logic cells go",28,w=700,anchor="start",fam="disp")
-T(372,1806,"IHP cells per block, v0.7.2 (hierarchical synthesis, 19,145 in all) · v0.7.2 layout: 26,069 cells, 32.4 % of the 8 × 4 core, timing met at every corner · v0.7.3 buffers add about 6,400 cells (layout pending)",16,C["muted"],anchor="start")
+T(372,1806,"IHP cells per block, v0.7.2 (hierarchical synthesis, 19,145 in all) · v0.7.2 layout: 26,069 cells, 32.4 % of the 8 × 4 core, timing met at every corner · v0.7.3 buffers add about 6,400 cells, v0.7.4 quad SPI about 130 (layout pending)",16,C["muted"],anchor="start")
 parts=[("Chain A",5907,C["rx"]),("CRC A",846,"#0E5A55"),("Codec A",1597,C["cd"]),("Host FIFO A",319,C["tx"]),("Chain B",5907,"#3E9C95"),("CRC B",846,"#2C7A74"),("Codec B",1597,"#6F8FC0"),("Host FIFO B",319,"#D98A5C"),
        ("Control unit",961,C["cf"]),("UART RX",434,"#9A90D0"),("Return path",324,C["gold"]),("Repair + clock tree",6924,"#B9C4C1")]
 x0,y0,wt=60,1826,2680; total=26069/0.324242  # cells that would fill the 8 x 4 core at the routed density

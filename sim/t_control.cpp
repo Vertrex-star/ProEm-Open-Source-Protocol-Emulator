@@ -46,11 +46,11 @@ int main(int argc,char**argv){ if(argc>1) INS_R=atoi(argv[1]); env=c_env; power_
   // v0.7.2: lengths outside the ISA's ranges are refused with cmd_error: HDR CYC 0, START CYC 9, END LEN 0 and LEN 17.
   program(B{0x21,0x00,0x00,0x00}); program(B{0x10,0x09,0x00,0x00}); program(B{0x40,0x00,0x00,0x00,0x00}); program(B{0x40,0x88,0x00,0x00,0x00}); wait_return();
   { unsigned f=0; for(unsigned g:global_flags) f|=g; ok&=report("HDR CYC 0, START CYC 9, END LEN 0 and 17 -> cmd_error",(f&2)!=0,showst(global_flags)); } global_flags.clear();
-  send_byte(0x00,0); settle(); wait_return();
-  ok&=report("stop bit low -> rx_error flag",global_flags.size()==1&&global_flags[0]==1,showst(global_flags)); global_flags.clear();
+  if(!LINK_QSPI){ send_byte(0x00,0); settle(); wait_return();   // the quad-SPI link has no stop bit to get wrong
+    ok&=report("stop bit low -> rx_error flag",global_flags.size()==1&&global_flags[0]==1,showst(global_flags)); global_flags.clear(); }
   const int HOST_DEPTH=32;   // host FIFO entries per chain (v0.7.3; 8 before)
   program(cat({I_clear(),I_start(0,1,0,1),I_main(8*(HOST_DEPTH+1),1)})); { B p; for(int i=0;i<HOST_DEPTH;i++){ B x=I_data(8,i); p.insert(p.end(),x.begin(),x.end()); } program(p); } wait_return();
   ok&=report("32 DATA entries fit the host FIFO, no drop",global_flags.empty()&&t.p_host__full__a.get<bool>(),showst(global_flags));
-  program(I_data(8,0x55)); wait_return();
+  Q_FLOW=0; program(I_data(8,0x55)); wait_return(); Q_FLOW=1;   // on purpose: a host that ignores HOST_FULL
   ok&=report("33rd DATA into the 32-entry host FIFO -> drop flag",global_flags.size()==1&&global_flags[0]==4&&t.p_host__full__a.get<bool>(),showst(global_flags));
   printf(ok?"ALL PASS\n":"FAILED\n"); return !ok; }

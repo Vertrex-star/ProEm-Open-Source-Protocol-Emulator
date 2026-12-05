@@ -9,6 +9,7 @@ src/primitives/frame_buffer.sv
 src/primitives/host_fifo.sv
 src/primitives/uart_rx.sv
 src/primitives/uart_tx.sv
+src/primitives/qspi_target.sv
 src/core/frame_chain/first_counter.sv
 src/core/frame_chain/header_counter.sv
 src/core/frame_chain/start_router.sv

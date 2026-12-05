@@ -41,5 +41,7 @@ int main(int argc,char**argv){ int mhz=argc>1?atoi(argv[1]):50; tclk=1000.0/mhz;
     ok&=report("64-byte frame: every byte returned, no overflow",rx==f&&status[0]==std::vector<unsigned>({1}),std::string(" ")+std::to_string(got[0].size())+" entries, status"+showst(status[0])); }
   { std::vector<uint8_t> f=frame_of(300); run_frame(f);
     printf("    300-byte frame: %zu entries returned of %zu\n",got[0].size(),f.size());
-    ok&=report("300-byte frame: return link too slow, overflow reported",status[0].size()==1&&(status[0][0]&0x10)&&(status[0][0]&1),std::string(" status")+showst(status[0])); }
+    if(LINK_QSPI){ std::vector<uint8_t> rx; for(auto&e:got[0]) rx.push_back(e.second);   // quad SPI at clk/6 keeps up with 10BASE-T
+      ok&=report("300-byte frame: every byte returned over quad SPI",rx==f&&status[0]==std::vector<unsigned>({1}),std::string(" status")+showst(status[0])); }
+    else ok&=report("300-byte frame: return link too slow, overflow reported",status[0].size()==1&&(status[0][0]&0x10)&&(status[0][0]&1),std::string(" status")+showst(status[0])); }
   printf(ok?"ALL PASS\n":"FAILED\n"); return !ok; }

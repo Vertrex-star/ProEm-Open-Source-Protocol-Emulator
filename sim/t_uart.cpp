@@ -9,9 +9,9 @@
 // =============================================================================
 
 #include "bench.h"
-double txr=40.8; std::deque<int> txbits; double txclock=0; int txlevel=1;
+double txr=40.8; std::deque<int> txbits; std::deque<int> txclocks; double txclock=0; int txlevel=1;
 int rxs=0, rxc=0, rxi=0; unsigned rxb=0; std::vector<unsigned> heard; int R=40;
-void uart_env(){ if(!txbits.empty()){ txclock+=1; if(txclock>=txr){ txclock-=txr; txlevel=txbits.front(); txbits.pop_front(); } } else txlevel=1;
+void uart_env(){ if(!txclocks.empty()){ txlevel=txclocks.front(); txclocks.pop_front(); } else if(!txbits.empty()){ txclock+=1; if(txclock>=txr){ txclock-=txr; txlevel=txbits.front(); txbits.pop_front(); } } else txlevel=1;
   pin_in=(pin_in&~1u)|txlevel;
   int lv=t.p_data__oe__b.get<bool>()? t.p_data__out__b.get<bool>() : 1;
   if(rxs==0){ if(!lv){ rxs=1; rxc=R/2; } }
@@ -31,4 +31,18 @@ int main(int argc,char**argv){ if(argc>1) INS_R=atoi(argv[1]); if(argc>2) txr=at
   ok&=report("UART RX on chain A: 5 bytes + stop bits",got[0]==expa&&status[0]==sta,show(got[0])+" |"+showst(status[0])+d);
   ok&=report("UART TX on chain B: \"Hi!\" on the line",heard==std::vector<unsigned>({0x48,0x69,0x21}),std::string(" heard ")+showst(heard));
   ok&=report("chain B: 3 frames complete",status[1]==std::vector<unsigned>({1,1,1}),showst(status[1]));
+  // A start edge at every phase of chain A's idle sample count (R clocks per bit): each byte must be read from mid-bit.
+  // Before v0.7.4 an edge landing on the clock where the free-running count reached half a bit was sampled there and again
+  // half a bit later, so one phase in R read the start bit twice.
+  clear_results(); int bad=0; std::vector<unsigned> sent;
+  for(int p=0;p<R;p++){ unsigned b=(0x5A^(p*37))&0xFF; sent.push_back(b);
+    for(int i=0;i<3*R+p;i++) txclocks.push_back(1);
+    for(int i=0;i<R;i++) txclocks.push_back(0);
+    for(int k=0;k<8;k++) for(int i=0;i<R;i++) txclocks.push_back((b>>k)&1);
+    for(int i=0;i<R;i++) txclocks.push_back(1);
+    while(!txclocks.empty()) clk(); }
+  idle(200); wait_return();
+  for(int p=0;p<R;p++){ bool g=(size_t)(2*p+1)<got[0].size() && got[0][2*p]==std::make_pair(8u,sent[p]) && got[0][2*p+1]==std::make_pair(1u,1u); if(!g) bad++; }
+  snprintf(d,sizeof d," %d of %d phases, %zu entries",R-bad,R,got[0].size());
+  ok&=report("start edge at every phase of the sample count",bad==0&&got[0].size()==(size_t)2*R&&status[0].size()==(size_t)R,d);
   printf(ok?"ALL PASS\n":"FAILED\n"); return !ok; }

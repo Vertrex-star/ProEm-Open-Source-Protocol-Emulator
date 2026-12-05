@@ -51,8 +51,8 @@ V uexpect(const U&b,int nb,int parity,int stops){ V o; for(unsigned v:b){ std::v
     for(size_t i=0;i<bits.size();i+=8){ unsigned n=std::min<size_t>(8,bits.size()-i), x=0; for(unsigned k=0;k<n;k++) x|=(unsigned)bits[i+k]<<k; o.push_back({n,x}); } } return o; }
 bool host_full(int ch){ return ch? t.p_host__full__b.get<bool>() : t.p_host__full__a.get<bool>(); }
 void feed(int ch,const E&e,size_t from=0){ int sv=CH; CH=ch;
-  for(size_t i=from;i<e.size();i++){ while(!serial.empty()) clk(); idle(8); while(host_full(ch)) clk(); send(I_data(e[i].first,e[i].second)); }
-  while(!serial.empty()) clk(); CH=sv; }
+  for(size_t i=from;i<e.size();i++){ while(link_busy()) clk(); idle(8); while(host_full(ch)) clk(); send(I_data(e[i].first,e[i].second)); }
+  while(link_busy()) clk(); CH=sv; }
 void tx_run(int ch,const E&e,int mode){ size_t n=std::min<size_t>(8,e.size()); int sv=CH; CH=ch; B b;
   for(size_t i=0;i<n;i++){ B x=I_data(e[i].first,e[i].second); b.insert(b.end(),x.begin(),x.end()); }
   B r=I_run(mode); b.insert(b.end(),r.begin(),r.end()); send(b); CH=sv; feed(ch,e,n); }

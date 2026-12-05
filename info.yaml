@@ -3,14 +3,14 @@
 # File: info.yaml
 # Type: Tiny Tapeout project information (read by the GDS, test and docs workflows)
 # Author: Paul Vincent Bezzina
-# Description:
+# Description: Tiny Tapeout project file: title, tile count, source list and the pin names for both host links.
 # =============================================================================
 
 project:
   title: "ProEm - Open Source Protocol Emulator"
   author: "Paul Vincent Bezzina"
   discord: ""
-  description: "Two-channel programmable protocol emulator: UART, SPI, I2C, CAN, USB low speed, 10BASE-T receive, SWD, JTAG and 18 more serial standards (26 in all) from one instruction set, with on-chip CRC"
+  description: "Two-channel programmable protocol emulator: UART, SPI, I2C, CAN, USB low speed, 10BASE-T receive, SWD, JTAG and 18 more serial standards (26 in all) from one instruction set, with on-chip CRC and a UART or quad-SPI host link"
   language: "SystemVerilog"
   clock_hz: 50000000
 
@@ -23,6 +23,7 @@ project:
     - "primitives/host_fifo.sv"
     - "primitives/uart_rx.sv"
     - "primitives/uart_tx.sv"
+    - "primitives/qspi_target.sv"
     - "core/frame_chain/first_counter.sv"
     - "core/frame_chain/header_counter.sv"
     - "core/frame_chain/start_router.sv"
@@ -41,20 +42,20 @@ project:
     - "top/tt_um_vertrex_star_proem.sv"
 
 pinout:
-  ui[0]: ""
-  ui[1]: ""
-  ui[2]: ""
-  ui[3]: "RX: instructions from the host (send 0x55 first)"
-  ui[4]: ""
-  ui[5]: ""
-  ui[6]: ""
-  ui[7]: ""
+  ui[0]: "QSPI SCK (quad-SPI link)"
+  ui[1]: "QSPI CS_n (quad-SPI link)"
+  ui[2]: "LINK_SEL at reset: 0 = UART, 1 = quad SPI"
+  ui[3]: "RX: instructions from the host, UART link (send 0x55 first)"
+  ui[4]: "QSPI IN0 (quad-SPI link)"
+  ui[5]: "QSPI IN1 (quad-SPI link)"
+  ui[6]: "QSPI IN2 (quad-SPI link)"
+  ui[7]: "QSPI IN3 (quad-SPI link)"
 
-  uo[0]: "HOST_FULL_A"
-  uo[1]: "BAUD_LOCKED"
-  uo[2]: "ARMED_A"
-  uo[3]: "ARMED_B"
-  uo[4]: "TX: results to the host"
+  uo[0]: "HOST_FULL_A (UART link) / QSPI OUT0"
+  uo[1]: "BAUD_LOCKED (UART link) / QSPI OUT1"
+  uo[2]: "ARMED_A (UART link) / QSPI OUT2"
+  uo[3]: "ARMED_B (UART link) / QSPI OUT3"
+  uo[4]: "TX: results to the host (UART link) / HOST_FULL_A (quad SPI)"
   uo[5]: "HOST_FULL_B"
   uo[6]: "SELECT_A (chip select)"
   uo[7]: "SELECT_B (chip select)"

@@ -230,7 +230,9 @@ assign syncTick = (edgeSel == 2'd0 && clockRise) || (edgeSel == 2'd1 && clockFal
 assign se0 = pairCode && !rawA && !lineB;
 assign se1 = pairCode && rawA && lineB;
 
-assign strobe = timed && (manchester ? (aEdge && (locked ? (rxCount > blank) : !boundary)) : (rxCount == half));
+// NRZ on a timed clock samples half a bit after the last edge. No sample on the clock of an edge itself: the free-running
+// count can equal half just as a start edge lands, and the bit would then be read at its edge and again half a bit later.
+assign strobe = timed && (manchester ? (aEdge && (locked ? (rxCount > blank) : !boundary)) : ((rxCount == half) && !aEdge));
 assign bitValue = manchester ? (lineA ^ thomas) : (nrzi ? (lineA == lastSample) : lineA);
 assign dataValid = strobe && !se0 && !se1;
 assign stuffOn = stuffLen != 4'd0;

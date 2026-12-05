@@ -11,6 +11,12 @@ relates to the Jane Street protocol emulator challenge, and its power and perfor
 
 ## Current state: 8 x 4 tiles, ISA v0.7.2
 
+**v0.7.3 (deeper buffers) and v0.7.4 (quad-SPI host link) need a new `gds` run.** Until it finishes,
+the GDS, LEF, pictures and figures on this page are those of v0.7.2 below. Synthesis estimates for
+v0.7.4 at the slow corner: 24,687 cells (v0.7.3: 24,557), 471,651 µm² of cells, worst
+register-to-register path 8.92 ns before wires (v0.7.3: 8.89 ns); the quad-SPI block's own paths are
+under 1.8 ns.
+
 This is the layout of ISA v0.7.2 on **8 x 4 tiles**, built by the `gds` GitHub workflow on
 27 November 2026 (commit `9296536`) with the Tiny Tapeout CMOS5L flow (LibreLane
 3.1.0.dev3, IHP-Open-PDK) on IHP SG13CMOS5L 130 nm at 50 MHz. Timing is met at all three corners,
@@ -75,13 +81,13 @@ build the GDS and run the precheck; a submission needs a passing GDS build.
 | --- | --- |
 | Required: UART, SPI, I2C | All three; SPI as controller and target; I2C as controller (with clock stretching) and as target |
 | Stretch: low-speed USB | Receive and transmit, with bit stuffing and end of packet |
-| Stretch: 10 Mbit Ethernet | Receive (Manchester decoded on chip); transmit needs a 40 or 60 MHz clock |
-| Extra | PS/2; SWD-style acknowledge handling; CAN-style arbitration; two channels at once; auto-baud host link |
+| Stretch: 10 Mbit Ethernet | Receive (Manchester decoded on chip); transmit is not supported at 50 MHz (a 10 Mb/s Manchester bit is 5 clocks, so its mid-bit edge falls between clocks) |
+| Extra | PS/2; full SWD host; JTAG on both channels (added after the RTL froze, from existing instructions); CAN-style arbitration; two channels at once; auto-baud host link |
 | Programmability | Frames described in instruction bytes, plus `BRANCH` rules that change a frame's direction or abort it from a received field or a read-back mismatch |
 | Area | 8 x 4 tiles, as the updated rules allow; 32.4 % utilisation (v0.7.1 fitted the original 6 x 4 at 43 %) |
 | Process: CMOS5L | Built on the CMOS5L template; the `gds` workflow uses the same flow |
 | Full RTL to GDS with timing closure | Done: v0.7.2 at 8 x 4 meets timing at every corner, with DRC, antenna and LVS clean |
-| Verification | Pin-level tests for every standard, including 16 more in `t_standards`; 1,800 random programs; 600 random branch programs; cocotb on RTL and gate level; a second simulator (Verilator) with 98 % line coverage; sigrok decoding of the standards waveforms; sixteen formal proofs covering every block, with mutation testing of each |
+| Verification | Pin-level tests for every standard, including 16 more in `t_standards` and SWD and JTAG against target models; 1,800 random programs; 600 random branch programs; cocotb on RTL and gate level; a second simulator (Verilator) with 98 % line coverage; sigrok decoding of the standards waveforms; seventeen formal proofs covering every block, with mutation testing of each |
 
 How it differs from the brief: the brief describes a tiny CPU running firmware. ProEm lets the
 host describe a frame (START, headers, MAIN, END), does line coding (NRZI, Manchester, bit
@@ -145,7 +151,7 @@ instruction link. Pad and pin multiplexer speed limits for the shuttle have not 
 | --- | --- | --- |
 | Verilator lint (`-Wall`) | Clean, with reviewed waivers | Clean |
 | Pin-level suite (CXXRTL) | All pass, plus auto-baud at 1 clock per bit and the new `cmd_error` range checks | All pass |
-| Formal proofs (SymbiYosys) | Sixteen, all proven; mutation testing in the verification report | Six |
+| Formal proofs (SymbiYosys) | Seventeen, all proven; mutation testing in the verification report | Six |
 | Detailed routing, antenna, DRC, LVS, timing | 0 violations; DRC 0 errors; LVS clean; timing met at every corner (`gds` job) | 0 violations; DRC 0 errors; LVS clean; timing met at every corner |
 | cocotb, gate level | Passed on the routed netlist (`gl_test` job) | 6 of 6 passed |
 

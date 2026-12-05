@@ -1,10 +1,10 @@
 # Using ProEm from a host
 
 ProEm does nothing on its own. A host (an RP2040, or a PC through a USB-UART adapter) programs it
-over a serial line, and the chip then produces or receives the protocol at the pins with exact
+over a serial line (or, from v0.7.4, a quad-SPI link), and the chip then produces or receives the protocol at the pins with exact
 timing. `proem_host.py` builds the instruction bytes and decodes the replies.
 
-## Wiring
+## Wiring: UART link (the default)
 
 | Chip pin | Connect to |
 | --- | --- |
@@ -20,17 +20,52 @@ its USB serial port, so a PC can talk to the chip over the board's USB cable wit
 
 The pins are logic level. USB, CAN, RS-485 and Ethernet need the usual transceiver or line driver.
 
+## Wiring: quad-SPI link (v0.7.4)
+
+Hold `ui[2]` (LINK_SEL) high while `rst_n` rises and for 4 clocks after; with it low the chip uses
+the UART link above, unchanged.
+
+| Chip pin | Use | Demo board RP2040 |
+| --- | --- | --- |
+| `ui[0]` | SCK from the host | GPIO9 |
+| `ui[1]` | CS_n from the host | GPIO10 |
+| `ui[2]` | LINK_SEL (high at reset) | GPIO11 |
+| `ui[7:4]` | IN[3:0]: instructions, IN[0] on `ui[4]` | GPIO17 to 20 |
+| `uo[3:0]` | OUT[3:0]: results, OUT[0] on `uo[0]` | GPIO5 to 8 (6 to 8 only while GPIO1 is high) |
+| `uo[4]`, `uo[5]` | HOST_FULL for A and B | GPIO13, 14 |
+
+SPI mode 0: SCK idles low; on each rising edge one nibble crosses each way, high nibble first, so
+every two SCK cycles carry a byte in and a byte out. Each SCK level must last at least 3 chip clocks
+(SCK up to 8.3 MHz at 50 MHz), CS_n must be low 5 clocks before the first rising edge and high
+5 clocks between transactions, and the host changes IN[3:0] only after a rising edge (on the
+falling edge). The full timing table is in the ISA document.
+
+* **Idle and polling.** Send `0x00` (NOP) when there is nothing to send; the chip sends `0x00`
+  between messages, so poll with `0x00` to collect results. `QspiReturn` skips the fill.
+* **Cut short.** Raise CS_n whenever you like: a half-sent byte is dropped by the chip and a
+  half-read one is sent again, so drop your own half byte and resend your half-sent one.
+* **Flow control.** Before each `DATA` instruction wait while its channel's HOST_FULL is high,
+  read at least 5 chip clocks after the SCK rising edge that ended the previous instruction.
+  `split_instructions()` splits a program at instruction boundaries for this.
+
+[qspi_rp2040.py](qspi_rp2040.py) is a MicroPython example for the demo board's RP2040: a 3-instruction
+PIO program clocks one nibble each way per SCK cycle on the GPIO groups above. It has **not been run
+on a board yet**; the link itself is proven (`formal/qspi_target.sby`) and tested in simulation
+(`sim/t_qspi.cpp`, and every other test with `PROEM_LINK=qspi`) and in cocotb on the Tiny Tapeout
+pins (`test_qspi_link`, `test_qspi_cut_short`, which decode with this library's `QspiReturn`).
+
 ## The sequence
 
 1. **Reset**, then send `0x55` once. The chip measures it to learn the host's baud rate
-   (auto-baud), so any common rate works.
+   (auto-baud), so any common rate works. (Quad-SPI link: no sync byte; start programming.)
 2. **Program a channel.** Instructions set the line coding, the clock, how the pins are driven,
    and the shape of a frame (START, up to six headers, MAIN, END). These settings stay until they
    are rewritten, `CLEAR` is sent, or the chip is reset.
 3. **Queue payload** with `DATA` (1 to 8 bits per entry; the host FIFO holds 32 entries per channel, 8 before v0.7.3).
 4. **Start** with `RUN`. Plain `RUN` also starts a new frame whenever payload is waiting, which is
    what a transmit stream needs; `RUN READ` and `RUN WRITE` run one transaction each.
-5. **Read the replies** on `uo[4]`: every message is two bytes.
+5. **Read the replies** on `uo[4]` (quad SPI: on OUT[3:0], skipping `0x00` between messages): every
+   message is two bytes.
 
 | First byte | Second byte | Meaning |
 | --- | --- | --- |
@@ -39,7 +74,8 @@ The pins are logic level. USB, CAN, RS-485 and Ethernet need the usual transceiv
 | `0x8F` (A) or `0xAF` (B) | flags | End of a frame: bit 0 complete, 1 abort, 2 timeout, 3 line error, 4 overflow, 5 underrun, 6 branch matched, 7 branch abort |
 | `0xC0` | flags | Link events: bit 0 receive error, 1 bad instruction, 2 DATA dropped on A, 3 on B |
 
-`decode_return()` turns a stream of these bytes into a list of events.
+`decode_return()` turns a stream of these bytes into a list of events; on the quad-SPI link use a
+`QspiReturn` object, whose `feed()` gives the same events and skips the `0x00` fill.
 
 The full instruction set is in [docs/protocol_emulator_isa.pdf](../docs/protocol_emulator_isa.pdf),
 with the exact bytes for every protocol in its examples.

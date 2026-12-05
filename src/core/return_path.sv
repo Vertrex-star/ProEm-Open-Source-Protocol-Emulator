@@ -7,8 +7,8 @@
 // Submodules: uart_tx
 // Author: Paul Vincent Bezzina
 // Language: SystemVerilog
-// Description: Sends everything back to the host as two-byte messages on the return UART, serving channel A, channel B and the
-// link event flags in turn. Link events are collected until a flags message carries them.
+// Description: Sends everything back to the host as two-byte messages, on the return UART or the QSPI link, serving channel A,
+// channel B and the link event flags in turn. Link events are collected until a flags message carries them.
 // =============================================================================
 
 module return_path #(
@@ -24,10 +24,14 @@ module return_path #(
 	input logic [3:0] b_len,
 	input logic [7:0] b_data,
 	input logic [3:0] events,
+	input logic qspi_mode,
+	input logic link_take,
 
 	output logic a_ready,
 	output logic b_ready,
-	output logic tx_serial
+	output logic tx_serial,
+	output logic byte_avail,
+	output logic [7:0] byte_data
 );
 
 logic [7:0] firstByte;
@@ -42,6 +46,7 @@ logic flagsPending;
 logic anyReady;
 logic uartReady;
 logic uartValid;
+logic byteTake;
 
 assign flagsPending = flags != 4'd0;
 
@@ -82,7 +87,12 @@ assign anyReady = !msgValid && (chosen != 2'd3);
 assign a_ready = anyReady && (chosen == 2'd0);
 assign b_ready = anyReady && (chosen == 2'd1);
 assign sendByte = byteIndex ? secondByte : firstByte;
-assign uartValid = msgValid && uartReady;
+// Bytes leave either through the UART or, with the QSPI link selected, to the QSPI target, which takes one only while
+// byte_avail is high. The format and the order are the same on both links.
+assign uartValid = msgValid && uartReady && !qspi_mode;
+assign byteTake = qspi_mode ? (msgValid && link_take) : uartValid;
+assign byte_avail = msgValid;
+assign byte_data = sendByte;
 
 always_ff @(posedge clk or negedge rst_n) begin
 	if (!rst_n) begin
@@ -116,7 +126,7 @@ always_ff @(posedge clk or negedge rst_n) begin
 					secondByte <= {4'd0, flags};
 				end
 			endcase
-		end else if (uartValid) begin
+		end else if (byteTake) begin
 			if (byteIndex) begin
 				msgValid <= 1'b0;
 				byteIndex <= 1'b0;

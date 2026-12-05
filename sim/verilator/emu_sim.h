@@ -5,7 +5,8 @@
 // Device under test: protocol_emulator (src/top/protocol_emulator.sv)
 // Author: Paul Vincent Bezzina
 // Language: C++14
-// Description:
+// Description: Gives a Verilator model of protocol_emulator the CXXRTL port names (p_rx__serial and so on) that sim/bench.h
+// uses, so every pin-level test also runs on Verilator for line coverage. Covers the UART and the quad-SPI host-link ports.
 // =============================================================================
 
 #include "Vprotocol_emulator.h"
@@ -29,6 +30,7 @@ struct p_protocol__emulator {
 	port<CData> p_data__out__a, p_data__oe__a, p_pair__out__a, p_pair__oe__a, p_clock__out__a, p_clock__oe__a, p_select__out__a, p_armed__a, p_host__full__a;
 	port<CData> p_data__out__b, p_data__oe__b, p_pair__out__b, p_pair__oe__b, p_clock__out__b, p_clock__oe__b, p_select__out__b, p_armed__b, p_host__full__b;
 	port<CData> p_baud__locked;
+	port<CData> p_link__sel, p_qspi__sck, p_qspi__cs__n, p_qspi__in, p_qspi__out, p_link__qspi;
 	p_protocol__emulator() {
 		ctx = new VerilatedContext;
 		m = new Vprotocol_emulator(ctx);
@@ -38,6 +40,8 @@ struct p_protocol__emulator {
 		p_data__out__b = {&m->data_out_b}; p_data__oe__b = {&m->data_oe_b}; p_pair__out__b = {&m->pair_out_b}; p_pair__oe__b = {&m->pair_oe_b};
 		p_clock__out__b = {&m->clock_out_b}; p_clock__oe__b = {&m->clock_oe_b}; p_select__out__b = {&m->select_out_b}; p_armed__b = {&m->armed_b}; p_host__full__b = {&m->host_full_b};
 		p_baud__locked = {&m->baud_locked};
+		p_link__sel = {&m->link_sel}; p_qspi__sck = {&m->qspi_sck}; p_qspi__cs__n = {&m->qspi_cs_n}; p_qspi__in = {&m->qspi_in};
+		p_qspi__out = {&m->qspi_out}; p_link__qspi = {&m->link_qspi};
 		m->rst_n = 1;
 		m->clk = 0;
 		m->eval();

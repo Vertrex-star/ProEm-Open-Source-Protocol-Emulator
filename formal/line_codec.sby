@@ -1,20 +1,32 @@
 [tasks]
-prove
-cover
+prove base
+cover base
+sample check
+sample_cover check
 
 [options]
 prove: mode prove
 cover: mode cover
 cover: depth 40
+sample: mode prove
+sample: depth 6
+sample_cover: mode cover
+sample_cover: depth 12
 
 [engines]
 prove: abc pdr
 cover: smtbmc yices
+sample: smtbmc yices
+sample_cover: smtbmc yices
 
 [script]
-read -formal line_codec.sv line_codec_formal.sv
+base: read -formal line_codec.sv line_codec_formal.sv
+check: read -formal -D SAMPLE_CHECK line_codec.sv line_codec_formal.sv
 prep -top line_codec_formal
 flatten
+check: connect -set peek_strobe dut.strobe
+check: connect -set peek_rx dut.rxCount
+check: connect -set peek_prev dut.prevA
 opt -fast
 setundef -anyseq
 

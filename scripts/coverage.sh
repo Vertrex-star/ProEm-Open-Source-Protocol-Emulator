@@ -17,7 +17,7 @@ rm -f $OUT/dat/*.dat
 verilator --cc --coverage-line --coverage-user -Wno-fatal -Wno-lint -Wno-style --top-module protocol_emulator -O3 \
   --Mdir $OUT/obj $RTL > $OUT/verilate.log 2>&1
 make -s -C $OUT/obj -f Vprotocol_emulator.mk -j2 > $OUT/make.log 2>&1
-TESTS="t_control t_uart t_spi t_i2c t_ps2 t_ethernet t_manchester t_usb t_random t_i2c_target t_branch t_stream t_random_branch t_crc t_standards t_modes"
+TESTS="t_control t_uart t_spi t_i2c t_ps2 t_ethernet t_manchester t_usb t_random t_i2c_target t_branch t_stream t_random_branch t_crc t_standards t_modes t_swd t_jtag t_qspi"
 for t in $TESTS; do
   g++ -std=c++14 -O2 -Isim/verilator -I$OUT/obj -I$VINC -I$VINC/vltstd sim/$t.cpp $OUT/obj/libVprotocol_emulator.a $OUT/obj/libverilated.a -pthread -o $OUT/$t
 done
@@ -39,6 +39,11 @@ for m in 0 1; do for s in 1 2 3; do run $OUT/t_random_branch $s $m 100; done; do
 run $OUT/t_crc 60
 run $OUT/t_standards
 for d in 3 6; do run $OUT/t_modes $d; done
+for h in 4 25; do run $OUT/t_swd $h; done
+for h in 4 25; do run $OUT/t_jtag $h; done
+for h in 3 8; do run $OUT/t_qspi $h; done
+PROEM_LINK=qspi run $OUT/t_standards
+PROEM_LINK=qspi run $OUT/t_crc 60
 verilator_coverage --write $OUT/merged.dat $OUT/dat/*.dat
 rm -rf $OUT/annotated
 verilator_coverage --annotate $OUT/annotated --annotate-min 1 $OUT/merged.dat > $OUT/summary.txt

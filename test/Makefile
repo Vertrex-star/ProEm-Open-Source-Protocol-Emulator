@@ -16,6 +16,7 @@ PROJECT_SOURCES = primitives/frame_buffer.sv \
 	primitives/host_fifo.sv \
 	primitives/uart_rx.sv \
 	primitives/uart_tx.sv \
+	primitives/qspi_target.sv \
 	core/frame_chain/first_counter.sv \
 	core/frame_chain/header_counter.sv \
 	core/frame_chain/start_router.sv \
