@@ -42,7 +42,7 @@ The first edition of this report (17 October) signed off v0.7.1: lint, synthesis
 
 \textbf{Revised for v0.7.2.} Following these findings, v0.7.2 fixes five of the seven in the RTL; the other two need no change (Section~\ref{sec:fixes}). Every proof was re-run on v0.7.2, the UART transmitter's proof now lets the divider change on any clock, the receiver is proved from 1 clock per bit, and the full pin-level regression passes, with two new checks. The project now uses 8 $\times$ 4 tiles. The \sig{gds} workflow built that layout on 27 November, and rebuilt it the same day after the host UART moved to the Tiny Tapeout UART pins: 26,069 cells at 32.4\,\% utilisation, timing met at every corner with 4.76\,ns of setup slack at the slow corner, DRC, antenna and LVS clean, and the gate-level tests pass on it (figures in \sig{gds/README.md}). The place-and-route results in Part~\ref{part:signoff} are those of v0.7.1 at 6 $\times$ 4.
 
-\textbf{Revised for v0.7.4.} v0.7.4 adds a quad-SPI host link, chosen by a pin at reset (Section~\ref{sec:v074}). Its target block has a new formal proof (the seventeenth) with no survivors in 119 mutations; the return path's proof now covers both links; and the whole pin-level suite was run a second time over the new link. That rerun found a real bug in the line codec, present since the first version: an ASYNC or RECOVER receiver could read a start bit twice when its edge fell on one particular clock of the free-running bit timer, once in \sig{DIV} frames. It is fixed, and a new formal property and a new test cover it. The layout of v0.7.4 has not been built yet.
+\textbf{Revised for v0.7.4.} v0.7.4 adds a quad-SPI host link, chosen by a pin at reset (Section~\ref{sec:v074}). Its target block has a new formal proof (the seventeenth) with no survivors in 119 mutations; the return path's proof now covers both links; and the whole pin-level suite was run a second time over the new link. That rerun found a real bug in the line codec, present since the first version: an ASYNC or RECOVER receiver could read a start bit twice when its edge fell on one particular clock of the free-running bit timer, once in \sig{DIV} frames. It is fixed, and a new formal property and a new test cover it. The v0.7.4 layout has since been built: 49.7\,\% utilisation, 4.94\,ns of slow-corner slack, DRC, antenna and LVS clean, and the Tiny Tapeout precheck passed.
 
 \textbf{Revised for v0.7.3.} v0.7.3 deepens the buffers (64-entry frame buffer, 32-entry host FIFO, per channel) and adds full SWD and JTAG hosts built from existing instructions, each with a pin-level test against a target model. The FIFO proofs now also run at depth 8 and at the chip's own depths, the full regression passes, and the timing cost of the deeper buffers is estimated in Section~\ref{sec:v073}. The v0.7.3 layout has not been built yet: the layout figures above are for v0.7.2. Section~\ref{sec:ai} states how AI tools were used and how their output was checked.
 \end{abstract}
@@ -63,6 +63,7 @@ Mutation testing & 211 planted faults over fifteen proofs, 186 of 203 behaviour-
 Regression & Full \sig{scripts/run.sh} and lint on v0.7.2, and again on v0.7.3 (35 test groups, cocotb 6/6), with auto-baud at 1 clock per bit and the new \sig{cmd\_error} checks added & \pass \\
 Findings & Seven observations (Section~\ref{sec:flags}); five fixed in v0.7.2, two need no change & \fixed \\
 Layout & 8 $\times$ 4 tiles, built by the \sig{gds} workflow: timing met at all three corners (4.76\,ns slow-corner setup slack), DRC, antenna and LVS clean, gate-level tests pass; rebuilt after the host UART moved to the Tiny Tapeout UART pins & \pass{} v0.7.2 \\
+v0.7.4 layout & 8 $\times$ 4 tiles, 49.7\,\% utilisation; timing met at all three corners (4.94\,ns slow-corner setup slack), DRC, antenna and LVS clean, Tiny Tapeout precheck passed & \pass{} v0.7.4 \\
 v0.7.3 RTL & Deeper buffers: frame buffer 16 to 64 entries, host FIFO 8 to 32; the frame chain's in-flight counters now sized from the depth, after the regression caught an overflow (Section~\ref{sec:v073}) & changed \\
 FIFO proofs & \sig{host\_fifo} and \sig{frame\_buffer}: every property by PDR at depths 4 and 8; occupancy, commit point and flags by k-induction at 32 and 64 & \pass{} \\
 SWD, JTAG & \sig{t\_swd} (11 checks) and \sig{t\_jtag} (7 checks) against target models, four clock rates each & \pass{} \\
@@ -104,7 +105,7 @@ Frame buffer / host FIFO entries & 16 / 8 & 32 / 16 & 64 / 32 \\
 \midrule
 Cells & 18,174 & 20,320 & 24,557 \\
 Cell area ($\mu$m$^2$) & 310,031 & 362,322 & 467,386 \\
-Expected utilisation after routing & 32.4\,\% (measured) & about 38\,\% & about 49\,\% \\
+Utilisation after routing & 32.4\,\% (measured) & about 38\,\% (estimate) & 49.7\,\% (measured, v0.7.4) \\
 Worst register-to-register path & 8.47\,ns & -- & 8.89\,ns \\
 \bottomrule
 \end{tabular}
@@ -148,7 +149,7 @@ The fix is one term: no strobe on the clock of an edge (\sig{(rxCount == half) \
 
 \subsection{Cost}
 
-With the same synthesis flow as Section~\ref{sec:v073} (slow corner, fanout buffered, no wires), v0.7.4 is 24,687 cells and 471,651\,$\mu$m$^2$ against v0.7.3's 24,557 and 467,386: 130 cells, 0.9\,\% of the area. The worst register-to-register path is 8.92\,ns against 8.89 (within ABC's run-to-run variation) and is not in the new block: every path into or out of its 45 registers is under 1.8\,ns. The routed result waits for the \sig{gds} run.
+With the same synthesis flow as Section~\ref{sec:v073} (slow corner, fanout buffered, no wires), v0.7.4 is 24,687 cells and 471,651\,$\mu$m$^2$ against v0.7.3's 24,557 and 467,386: 130 cells, 0.9\,\% of the area. The worst register-to-register path is 8.92\,ns against 8.89 (within ABC's run-to-run variation) and is not in the new block: every path into or out of its 45 registers is under 1.8\,ns. The routed v0.7.4 layout has 4.94\,ns of slow-corner setup slack (v0.7.2: 4.76\,ns) at 49.7\,\% utilisation.
 
 \section{Why more formal, and why this method}
 

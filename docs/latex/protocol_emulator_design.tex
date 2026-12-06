@@ -47,8 +47,8 @@ System clock & 50\,MHz (10BASE-T transmit needs 40 or 60\,MHz) \\
 Channels & 2 independent protocol channels, A and B \\
 Host link & UART in (auto-baud), UART out (rate set by \sig{LINK}); or, chosen by a strap at reset (v0.7.4), quad SPI: 4 bits in and 4 out per SCK cycle, SCK up to clk/6 \\
 Standards verified & UART, SPI (controller in all four modes, and target), I\textsuperscript{2}C (controller and target), PS/2, 10BASE-T receive, Manchester transmit, USB low speed receive and transmit with CRC and handshake, SWD-style acknowledge handling, CAN with bit stuffing, arbitration, CRC-15 and acknowledge, and 16 more in the \emph{Standards Programming Guide} (RS-485 to RC5 infrared) \\
-Logic & 19,417 cells after synthesis, 26,069 after place and route (32.4\,\% of the core) \\
-Timing & met at all three corners after routing; 4.76\,ns setup slack at 1.08\,V, 125\,$^\circ$C (66\,MHz) \\
+Logic & 26,699 cells after synthesis, 36,242 after place and route (49.7\,\% of the core), v0.7.4 \\
+Timing & met at all three corners after routing; 4.94\,ns setup slack at 1.08\,V, 125\,$^\circ$C (66\,MHz); Tiny Tapeout precheck passed \\
 Instruction set & ISA v0.7.4 (separate document: \emph{ProEm Instruction Set}) \\
 \bottomrule
 \end{tabularx}
@@ -414,68 +414,70 @@ Test & What it checks & Result \\
 
 \subsection{Synthesis}
 
-Yosys and ABC mapped to the IHP \sig{sg13cmos5l} cells, each block synthesised on its own:
+Yosys and ABC mapped to the IHP \sig{sg13cmos5l} cells, each block synthesised on its own (v0.7.4, typical corner):
 
 \begin{center}
 \begin{tabular}{@{}lr@{}}
 \toprule
 Block & Cells \\
 \midrule
-Frame chain & 5,907 \\
-\quad of which CRC unit & 846 \\
-Line codec & 1,597 \\
-Host FIFO (8 entries; 32 from v0.7.3) & 319 \\
-One channel (chain, codec, host FIFO, dispatcher) & 8,707 \\
-Control unit & 961 \\
-UART receiver with auto-baud & 434 \\
-Return path with UART transmitter & 324 \\
+Frame chain (with its 64-entry frame buffer) & 8,337 \\
+\quad of which frame buffer & 2,909 \\
+\quad of which CRC unit & 841 \\
+Line codec & 1,480 \\
+Host FIFO (32 entries) & 1,355 \\
+One channel (chain, codec, host FIFO, dispatcher) & 11,206 \\
+Control unit & 967 \\
+UART receiver with auto-baud & 385 \\
+Quad-SPI target & 113 \\
+Return path with UART transmitter & 315 \\
 \midrule
-\textbf{Whole design (two channels)} & \textbf{19,145} \\
+\textbf{Whole design (two channels)} & \textbf{24,265} \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-Flattened, as \sig{scripts/synth\_ihp.sh} does it, the design is 19,721 cells and 333,138\,$\mu$m$^2$, 36\,\% of the 6 $\times$ 4 tile area of v0.7.1, 27\,\% of the 8 $\times$ 4 area of v0.7.2, before the flow adds buffers and the clock tree.
+Flattened, as \sig{scripts/synth\_ihp.sh} does it at the slow corner, v0.7.4 is 24,687 cells and 471,651\,$\mu$m$^2$, 39\,\% of the 8 $\times$ 4 core, before the flow adds buffers and the clock tree (v0.7.2 was 19,721 cells and 333,138\,$\mu$m$^2$, 27\,\%). In v0.7.2 a host FIFO was 319 cells and the whole design 19,145.
 
-\paragraph{v0.7.3: deeper buffers.} v0.7.3 raises the frame buffer from 16 to 64 entries and the host FIFO from 8 to 32 per channel, using area the 8 $\times$ 4 die left free. With \sig{scripts/synth\_ihp.sh}'s flow at the slow corner the design grows from 18,174 to 24,557 cells and from 310,031 to 467,386\,$\mu$m$^2$; scaled by v0.7.2's ratio of routed to synthesised area, about 49\,\% of the core after place and route. Both buffers register their outputs, so the deeper read multiplexers sit between two flip-flops: with fanout buffered and no wires, the worst register-to-register path of the whole design moves from 8.47 to 8.89\,ns (an earlier run gave 8.18 to 8.29\,ns; ABC varies by about that much), and the buffers' own longest paths from 2.5 to 2.9\,ns (frame buffer) and 2.7 to 3.3\,ns (host FIFO). Routing adds wire delay everywhere; v0.7.2 had 4.76\,ns of slow-corner slack, so positive slack is expected, but the \sig{gds} workflow must be run again to confirm it. If it falls short, the read multiplexers can be split into a registered 16-way stage and a 4-way stage (one more clock of read latency), or the frame buffers moved into an IHP SRAM macro.
+\paragraph{v0.7.3: deeper buffers.} v0.7.3 raises the frame buffer from 16 to 64 entries and the host FIFO from 8 to 32 per channel, using area the 8 $\times$ 4 die left free. With \sig{scripts/synth\_ihp.sh}'s flow at the slow corner the design grows from 18,174 to 24,557 cells and from 310,031 to 467,386\,$\mu$m$^2$; scaled by v0.7.2's ratio of routed to synthesised area, about 49\,\% of the core after place and route. Both buffers register their outputs, so the deeper read multiplexers sit between two flip-flops: with fanout buffered and no wires, the worst register-to-register path of the whole design moves from 8.47 to 8.89\,ns (an earlier run gave 8.18 to 8.29\,ns; ABC varies by about that much), and the buffers' own longest paths from 2.5 to 2.9\,ns (frame buffer) and 2.7 to 3.3\,ns (host FIFO). The v0.7.4 layout, which includes these buffers, confirmed it: 49.7\,\% utilisation and 4.94\,ns of slow-corner slack after routing (v0.7.2: 4.76\,ns), so the fallbacks considered (splitting the read multiplexers, or an IHP SRAM macro) were not needed.
 
 \subsection{Place and route on Tiny Tapeout}
 
-From v0.7.2 the project uses 8 $\times$ 4 tiles (\sig{info.yaml}), the size the Jane Street challenge's updated rules allow (the original brief set 6 $\times$ 4). The layout was built by the \sig{gds} workflow on 27 November 2026, after the host UART moved to the Tiny Tapeout UART pins, with the Tiny Tapeout CMOS5L flow: LibreLane 3.1.0.dev3 and the IHP SG13CMOS5L PDK. The routed 6 $\times$ 4 layout of v0.7.1 is given for comparison.
+From v0.7.2 the project uses 8 $\times$ 4 tiles (\sig{info.yaml}), the size the Jane Street challenge's updated rules allow (the original brief set 6 $\times$ 4). The current layout is v0.7.4, built by the \sig{gds} workflow on 5 December 2026 (commit \sig{9baffac}) with the Tiny Tapeout CMOS5L flow and the IHP SG13CMOS5L PDK; it passes the Tiny Tapeout precheck. The routed layouts of v0.7.2 (8 $\times$ 4) and v0.7.1 (6 $\times$ 4) are given for comparison.
 
 \begin{center}
-\begin{tabular}{@{}lll@{}}
+{\small
+\begin{tabular}{@{}llll@{}}
 \toprule
- & 8 $\times$ 4, v0.7.2 & 6 $\times$ 4, v0.7.1 \\
+ & 8 $\times$ 4, v0.7.4 & 8 $\times$ 4, v0.7.2 & 6 $\times$ 4, v0.7.1 \\
 \midrule
-Die & 1724.16 $\times$ 710.64\,$\mu$m & 1289.28 $\times$ 710.64\,$\mu$m \\
-Core area & 1,208,170\,$\mu$m$^2$ & 902,417\,$\mu$m$^2$ \\
-Cells after synthesis & 19,417 (flow count) & 18,969 (separate count) \\
-Cells after place and route & 26,069, not counting fill & 25,612 \\
- & (2,785 flip-flops, 6,185 repair buffers, & (2,763, 6,104, 362) \\
- & 408 clock tree cells) & \\
-Utilisation & 32.4\,\% & 43\,\% \\
-Wire & 1.01\,m & 1.15\,m \\
-Routing and sign-off & 0 routing and antenna violations; DRC 0 errors; LVS clean & same \\
+Die ($\mu$m) & 1724.16 $\times$ 710.64 & same & 1289.28 $\times$ 710.64 \\
+Core area & 1,208,170\,$\mu$m$^2$ & same & 902,417\,$\mu$m$^2$ \\
+Cells after synthesis & 26,699 & 19,417 & 18,969 (other count) \\
+Cells after place and route (no fill) & 36,242 & 26,069 & 25,612 \\
+\quad flip-flops / repair buffers / clock & 4,700 / 8,848 / 637 & 2,785 / 6,185 / 408 & 2,763 / 6,104 / 362 \\
+Utilisation & 49.7\,\% & 32.4\,\% & 43\,\% \\
+Wire & 1.39\,m & 1.01\,m & 1.15\,m \\
+Routing and sign-off & \multicolumn{3}{l}{0 routing and antenna violations, DRC 0 errors, LVS clean, in all three} \\
 \bottomrule
-\end{tabular}
+\end{tabular}}
 \end{center}
 
-Timing and power of the routed 8 $\times$ 4 layout, with extracted parasitics:
+Timing and power of the routed 8 $\times$ 4 layout of v0.7.4, with extracted parasitics (v0.7.2 in brackets):
 
 \begin{center}
 \begin{tabular}{@{}lllll@{}}
 \toprule
 Corner & Setup slack & Hold slack & Highest clock & Power \\
 \midrule
-Typical, 1.20\,V, 25\,$^\circ$C & 10.4\,ns & 0.26\,ns & 104\,MHz & 10.5\,mW \\
-Slow, 1.08\,V, 125\,$^\circ$C & 4.76\,ns & 0.59\,ns & 66\,MHz & 8.3\,mW \\
-Fast, 1.32\,V, $-$40\,$^\circ$C & 12.9\,ns & 0.07\,ns & 140\,MHz & 13.0\,mW \\
+Typical, 1.20\,V, 25\,$^\circ$C & 10.4\,ns (10.4) & 0.27\,ns (0.26) & 104\,MHz (104) & 20.5\,mW (10.5) \\
+Slow, 1.08\,V, 125\,$^\circ$C & 4.94\,ns (4.76) & 0.59\,ns (0.59) & 66\,MHz (66) & 16.1\,mW (8.3) \\
+Fast, 1.32\,V, $-$40\,$^\circ$C & 12.6\,ns (12.9) & 0.06\,ns (0.07) & 135\,MHz (140) & 25.2\,mW (13.0) \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-The flow also reports max-slew warnings on high-fanout nets (163 pins at the typical corner, 1,081 at the slow corner); timing analysis includes those transitions and is met at every corner.
+The flow also reports max-slew warnings on high-fanout nets (175 pins at the typical corner, 1,117 at the slow corner; v0.7.2: 163 and 1,081); timing analysis includes those transitions and is met at every corner. Power doubled from v0.7.2 because v0.7.3's deeper buffers add about 1,900 flip-flops and the clock tree to feed them; the figures are vectorless estimates. The worst slow-corner path runs from a protocol-pin register through channel B's line codec to the frame buffer's occupancy count, about 45 gates; it also carries four hold-delay cells (about 2.7\,ns) added for shorter paths that share part of it.
 
 For comparison, timing and power of the routed 6 $\times$ 4 layout of v0.7.1, with extracted parasitics:
 
@@ -492,11 +494,11 @@ Fast, 1.32\,V, $-40\,^\circ$C & 12.35\,ns & 0.10\,ns & 131\,MHz & 12.7\,mW \\
 \end{tabular}
 \end{center}
 
-The CMOS5L flow only enforces timing at the typical corner, so \sig{src/config.json} adds three settings to make the slow corner pass as well: a 0.75\,ns limit on signal transitions, 3\,ns resizer setup margins, and a second setup repair after global routing. The first layout of v0.7.1 still missed the slow corner by 3.8\,ns, on paths ending in the CRC register and the frame buffer. Four RTL changes closed it without changing what the pins do, apart from the CRC and reply starting one clock later: the CRC input is registered; MAIN keeps the bits left in a register; the host FIFO head and the frame buffer's fill level are registered, and the buffer writes its memory one clock later with a bypass; and the CRC update picks its length once, after all 8 steps. The verification report gives the slack after each step. Most of the power is the clock reaching the 2,763 flip-flops.
+The CMOS5L flow only enforces timing at the typical corner, so \sig{src/config.json} adds three settings to make the slow corner pass as well: a 0.75\,ns limit on signal transitions, 3\,ns resizer setup margins, and a second setup repair after global routing. The first layout of v0.7.1 still missed the slow corner by 3.8\,ns, on paths ending in the CRC register and the frame buffer. Four RTL changes closed it without changing what the pins do, apart from the CRC and reply starting one clock later: the CRC input is registered; MAIN keeps the bits left in a register; the host FIFO head and the frame buffer's fill level are registered, and the buffer writes its memory one clock later with a bypass; and the CRC update picks its length once, after all 8 steps. The verification report gives the slack after each step. Most of the power is the clock reaching the flip-flops (2,763 in v0.7.1, 4,700 in v0.7.4).
 
 \begin{center}
 \includegraphics[width=\linewidth]{../images/layout_full.png}\\[2pt]
-{\small Routed layout of v0.7.2, 8 $\times$ 4 tiles, routing metals only. Cells cover 32.4\,\% of the core; the rest is filler and decoupling cells.}
+{\small Routed layout of v0.7.4, 8 $\times$ 4 tiles, routing metals only. Cells cover 49.7\,\% of the core; the rest is filler and decoupling cells.}
 \end{center}
 
 \subsection{Pin map}
