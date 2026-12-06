@@ -7,6 +7,17 @@ bit per clock, with exact timing, and sends back what it received plus a status 
 Target: IHP SG13CMOS5L 130 nm through [Tiny Tapeout](https://tinytapeout.com) (8 × 4 tiles), 50 MHz.
 Top module for Tiny Tapeout: `tt_um_vertrex_star_proem`.
 
+# Design Choices
+To be clear, this has not been tested on an FPGA and only through numerous tests in simulation. I do not have access to an FPGA.
+
+This design was first conceptualized in late September and then made into a 'working' prototype in early October. Many design choices at the time were made assuming that the tile size available to contestants would be 6x4 rather than 8x4. Crucial design choices which were a massive bottleneck have been updated thanks to the new chip area, however less crucial things have remained the same. A notable example is the addition of a QSPI and deeper FIFO buffers to counter back propagation issues with the Ethernet protocol in particular. 
+
+This architecture deviates quite significantly from what was provided as a reference design from Jane Street, which was the PIO of the RP2040. The PIO for the RP2040 is impressive, but considering the repetitive nature of communication standards which ultimately boil down to a HEADER, MAIN and END frame, I did not think a simplified CPU architecture was the best approach. CPUs introduce a lot of issues including pipelining hazards and branch miss penalties due to the JMP command. Thus, I took a FSM approach to designing this architecture and took advantage of the repetitive nature of communication standards, the only similarity to a CPU this design has is the Control Unit. The ISA for this design only consists of 16 instructions and the space utilisation can be significantly optimised, I have chosen not to ensure the chip works when it is manufactured.   
+
+The flexibility of this design is limited to what decoders and encoders are implemented into the design. I did attempt to devise an architecture for the decoders and the encoders which allow for any encoding method to be programmed and processed, but this proved challenging and I decided a better use of my limited time would be to optimise the general architecture rather than introduce new failure points. 
+
+I have included Claude as a contributor to this repo because of the immense amount of help it has provided to me in debugging, improving and formalising the RTL blocks as well as connecting all the RTL blocks together, writing all the documentation (not a big fan of writing) and helping me create a unique ISA.  
+
 ## 26 serial standards from one 16-instruction ISA
 
 Every standard below runs on the same silicon; only the instruction bytes the host sends change.
