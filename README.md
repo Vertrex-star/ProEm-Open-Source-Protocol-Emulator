@@ -45,8 +45,8 @@ JTAG was never designed in: it was added after the RTL was frozen, from existing
 | Reacting on chip | `BRANCH` rules change a frame's direction, or abort it, from a field just received or from the line not reading back what the chip drove |
 | CRC and reply on chip | Any CRC of 1 to 16 bits, checked on receive or appended on transmit; a fixed reply (USB ACK, CAN ACK slot) sent a set number of bits after a good or bad frame |
 | Long packets | `DATA` streams while a frame runs; fixed-timing lines report an underrun if the data runs out |
-| Logic | v0.7.2 layout: 19,417 cells after synthesis, 26,069 after place and route (32.4 % of the 8 × 4 core area). v0.7.3's deeper buffers add about 6,400 cells (estimate, about 49 % of the core) |
-| Timing | v0.7.2 layout: met after routing at all three corners on CMOS5L, 4.76 ns setup slack at 1.08 V, 125 °C (up to 66 MHz). v0.7.3 estimate: 0.4 ns longer worst path before routing (see Layout) |
+| Logic | v0.7.4 layout: 26,699 cells after synthesis, 36,242 after place and route (49.7 % of the 8 × 4 core area) |
+| Timing | v0.7.4 layout: met after routing at all three corners on CMOS5L, 4.94 ns setup slack at 1.08 V, 125 °C (up to 66 MHz); Tiny Tapeout precheck passed |
 | Verification | 17 blocks proven with SymbiYosys (FIFOs also at the chip's own depths), mutation score 91.6 % (quad-SPI target: 115 of 115 behaviour-changing faults killed), Lean 4 proofs, 39 pin-level test groups run on both host links, gate-level tests |
 | Instruction set | ISA v0.7.4 (v0.7.2 instructions, deeper buffers, quad-SPI host link), see [docs/protocol_emulator_isa.pdf](docs/protocol_emulator_isa.pdf) |
 
@@ -258,29 +258,25 @@ lines (I2C, USB) work on a single pad. A channel only drives its pads when `OUT`
 
 The GDS file, pictures of the layout and a summary of space, power and performance are in [gds/](gds/README.md).
 
-**v0.7.3 and v0.7.4 need a new layout.** v0.7.3 makes the buffers deeper and v0.7.4 adds the
-quad-SPI host link (below), so the GDS in `gds/` (built from v0.7.2) no longer matches the RTL
-until the `gds` workflow is run again (Actions tab, `gds`, Run workflow). The figures in this
-section are from the v0.7.2 layout.
-
 From v0.7.2 the project uses **8 × 4 tiles** (1724.16 × 710.64 µm, set in `info.yaml`). The
-layout was built by the `gds` workflow on 27 November 2026, after the host UART moved to the Tiny Tapeout UART pins, with the Tiny Tapeout CMOS5L flow
-(LibreLane 3.1.0.dev3, IHP-Open-PDK); the GDS, LEF and pictures are in [gds/](gds/README.md).
+current layout is v0.7.4, built by the `gds` workflow on 5 December 2026 (commit `9baffac`) with the
+Tiny Tapeout CMOS5L flow; the GDS, LEF and pictures are in [gds/](gds/README.md).
 
-| | 8 × 4, v0.7.2 (27 November) | 6 × 4, v0.7.1 (14 October) |
-| --- | --- | --- |
-| Die | 1724.16 × 710.64 µm (1,225,260 µm²) | 1289.28 × 710.64 µm (916,214 µm²) |
-| Cells after synthesis | 19,417 (the flow's count) | 18,969 (a separate count, not like for like) |
-| Cells after place and route | 26,069, not counting fill | 25,612 |
-| Utilisation | 32.4 % | 43 % |
-| Setup slack at 50 MHz | 10.4 ns typical, 4.76 ns slow, 12.9 ns fast | 9.8, 3.8, 12.4 ns |
-| Hold slack | 0.26 ns typical, 0.59 ns slow, 0.07 ns fast | 0.29, 0.61, 0.10 ns |
-| Power at 50 MHz | 10.5 mW typical | 10.2 mW |
-| Routing | 0 DRC and antenna violations, 1.01 m of wire | 0 violations, 1.15 m |
-| Sign-off | Magic DRC 0 errors, LVS clean, gate-level tests pass | same |
+| | 8 × 4, v0.7.4 (5 December) | 8 × 4, v0.7.2 (27 November) | 6 × 4, v0.7.1 (14 October) |
+| --- | --- | --- | --- |
+| Die | 1724.16 × 710.64 µm (1,225,260 µm²) | same | 1289.28 × 710.64 µm (916,214 µm²) |
+| Cells after synthesis | 26,699 (the flow's count) | 19,417 | 18,969 (a separate count, not like for like) |
+| Cells after place and route | 36,242, not counting fill | 26,069 | 25,612 |
+| Utilisation | 49.7 % | 32.4 % | 43 % |
+| Setup slack at 50 MHz | 10.4 ns typical, 4.94 ns slow, 12.6 ns fast | 10.4, 4.76, 12.9 ns | 9.8, 3.8, 12.4 ns |
+| Hold slack | 0.27 ns typical, 0.59 ns slow, 0.06 ns fast | 0.26, 0.59, 0.07 ns | 0.29, 0.61, 0.10 ns |
+| Power at 50 MHz | 20.5 mW typical | 10.5 mW | 10.2 mW |
+| Routing | 0 DRC and antenna violations, 1.39 m of wire | 0 violations, 1.01 m | 0 violations, 1.15 m |
+| Sign-off | Magic DRC 0 errors, LVS clean, precheck passed | Magic DRC 0 errors, LVS clean, gate-level tests pass | same |
 
-The 8 × 4 die gives the same logic a third more room: the router needs 12 % less wire and the
-slow-corner margin grows from 3.84 ns to 4.76 ns. The slow-corner
+The 8 × 4 die first gave the v0.7.2 logic a third more room than 6 × 4 (12 % less wire, slow-corner
+margin up from 3.84 to 4.76 ns); v0.7.3 and v0.7.4 then spent some of it on deeper buffers and the
+quad-SPI link without losing margin (4.94 ns). The slow-corner
 timing work of v0.7.1 (a registered CRC input, a faster CRC update, registered FIFO and buffer
 state, and setup repair after global routing in `src/config.json`) is kept, and is described in
 [docs/verification_report.pdf](docs/verification_report.pdf).
@@ -296,7 +292,7 @@ JTAG scan fits in the host FIFO before `RUN`, so it can no longer underrun.
 | --- | --- | --- | --- |
 | Cells after synthesis (`scripts/synth_ihp.sh` flow) | 18,174 | 20,320 | 24,557 |
 | Cell area | 310,031 µm² | 362,322 µm² | 467,386 µm² |
-| Expected utilisation after place and route (scaled from v0.7.2) | 32.4 % (measured) | about 38 % | about 49 % |
+| Utilisation after place and route | 32.4 % (measured) | about 38 % (estimate) | about 49 % estimated; 49.7 % measured in the v0.7.4 layout |
 | Worst register-to-register path, fanout buffered, no wires | 8.47 ns | not re-run | 8.89 ns |
 
 Making the buffers deeper also exposed a hidden limit: two counters in the frame chain that track
@@ -310,14 +306,14 @@ The buffers are built from flip-flops, and the only paths that grow are their re
 flip-flops and does not join the chain or codec paths that set the clock period: the worst path in
 the whole design moves by 0.4 ns (an earlier synthesis run gave 0.1 ns; ABC varies by about that much). Timed on their own (fanout buffered, no wires), the frame
 buffer's longest path grows from 2.5 to 2.9 ns and the host FIFO's from 2.7 to 3.3 ns, against a
-20 ns period. Wires will add
-to every path after routing; v0.7.2 had 4.76 ns to spare at the slow corner, so the expected result
-is still positive slack, but only the re-run of the `gds` workflow can confirm it. If it falls short:
+20 ns period. The v0.7.4 layout confirmed it: 4.94 ns of slow-corner slack after routing, against
+4.76 ns for v0.7.2. The fallbacks below were not needed. If it falls short:
 (1) let the flow's setup repair run again (it already runs after global routing), (2) split each read
 multiplexer into a registered first stage of 16 and a 4-way second stage, which costs one clock of
 read latency and needs the FIFO proofs re-run, or (3) move the frame buffers into an IHP SRAM macro,
-which the challenge allows. Expect more hold buffers and a larger clock tree (about 1,800 more
-flip-flops), and roughly 13 to 15 mW typical instead of 10.5 mW.
+which the challenge allows. As expected there are more hold buffers (8,848 repair buffers against
+6,185) and a larger clock tree (about 1,900 more flip-flops); power came out higher than the 13 to
+15 mW estimated, at 20.5 mW typical (vectorless).
 
 ## Use of AI tools
 
@@ -432,10 +428,9 @@ bash scripts/docs.sh                     # rebuilds every PDF in docs/ (needs pd
 
 ## Status and limits
 
-All tests, on both host links, and all seventeen formal proofs pass on v0.7.4. The v0.7.2 design
-places, routes and meets timing at every corner on 8 × 4 Tiny Tapeout tiles on the CMOS5L template,
-with DRC and LVS clean; v0.7.3 (deeper buffers) and v0.7.4 (quad-SPI link) need the `gds` workflow
-run again before they can say the same. Known limits
+All tests, on both host links, and all seventeen formal proofs pass on v0.7.4, and v0.7.4 places,
+routes and meets timing at every corner on 8 × 4 Tiny Tapeout tiles on the CMOS5L template, with
+DRC and LVS clean and the Tiny Tapeout precheck passed. Known limits
 are listed in [Adding a protocol after fabrication](#adding-a-protocol-after-fabrication) and the
 design reference; the main ones are the return link bandwidth on the UART pins (10BASE-T frames
 longer than about 120 bytes overflow, and say so; the quad-SPI link returns them whole), 10BASE-T transmit (not possible at 50 MHz), JTAG scans that need
@@ -443,8 +438,8 @@ TDI and TDO in the same pass, and the instruction link rate when feeding fast fi
 chain, the channel and the chip core, and the line codec's data path (apart from where an NRZ line
 is sampled, proven from v0.7.4); those are covered by
 simulation and sigrok (see the verification report). The `gds` workflow, its precheck (with the
-full KLayout DRC) and the gate-level test passed on GitHub for v0.7.2. Still to do: the v0.7.4 layout
-run, and a test on real hardware (including the quad-SPI link from the RP2040).
+full KLayout DRC) passed for v0.7.4, and the gate-level test passed on GitHub for v0.7.2. Still to
+do: a test on real hardware (including the quad-SPI link from the RP2040).
 
 ## Licence
 
