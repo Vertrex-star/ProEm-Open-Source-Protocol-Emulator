@@ -2,6 +2,7 @@
 \usepackage[margin=2.1cm]{geometry}
 \usepackage{booktabs}
 \usepackage{tabularx}
+\usepackage{xltabular}
 \usepackage{array}
 \usepackage{xcolor}
 \usepackage{enumitem}
@@ -31,7 +32,7 @@
 
 \title{ProEm: Verification Report\\\large ISA v0.7.3, second edition}
 \author{Paul Vincent Bezzina}
-\date{26 November 2026, revised 4 December 2026}
+\date{26 November 2026, revised 11 December 2026}
 
 \begin{document}
 \maketitle
@@ -42,6 +43,8 @@ The first edition of this report (17 October) signed off v0.7.1: lint, synthesis
 
 \textbf{Revised for v0.7.2.} Following these findings, v0.7.2 fixes five of the seven in the RTL; the other two need no change (Section~\ref{sec:fixes}). Every proof was re-run on v0.7.2, the UART transmitter's proof now lets the divider change on any clock, the receiver is proved from 1 clock per bit, and the full pin-level regression passes, with two new checks. The project now uses 8 $\times$ 4 tiles. The \sig{gds} workflow built that layout on 27 November, and rebuilt it the same day after the host UART moved to the Tiny Tapeout UART pins: 26,069 cells at 32.4\,\% utilisation, timing met at every corner with 4.76\,ns of setup slack at the slow corner, DRC, antenna and LVS clean, and the gate-level tests pass on it (figures in \sig{gds/README.md}). The place-and-route results in Part~\ref{part:signoff} are those of v0.7.1 at 6 $\times$ 4.
 
+\textbf{Revised for v0.7.5.} v0.7.5 adds 10BASE-T transmit at 50\,MHz, which the documents had called impossible (Section~\ref{sec:v075}). No new divider was needed: the existing split of a 5-clock bit into 40 and 60\,ns halves is within 802.3's transmit jitter limit. A new test that decodes the transmitted frames in software found the end of the frame wrong (a short extra bit, and TP\_IDL too short after a final 0); two lines of the line codec fix it. Every test on both links, all seventeen proofs, lint and the cocotb suite pass again, and both new lines are killed by mutation. The layout must be rebuilt.
+
 \textbf{Revised for v0.7.4.} v0.7.4 adds a quad-SPI host link, chosen by a pin at reset (Section~\ref{sec:v074}). Its target block has a new formal proof (the seventeenth) with no survivors in 119 mutations; the return path's proof now covers both links; and the whole pin-level suite was run a second time over the new link. That rerun found a real bug in the line codec, present since the first version: an ASYNC or RECOVER receiver could read a start bit twice when its edge fell on one particular clock of the free-running bit timer, once in \sig{DIV} frames. It is fixed, and a new formal property and a new test cover it. The v0.7.4 layout has since been built: 49.7\,\% utilisation, 4.94\,ns of slow-corner slack, DRC, antenna and LVS clean, and the Tiny Tapeout precheck passed.
 
 \textbf{Revised for v0.7.3.} v0.7.3 deepens the buffers (64-entry frame buffer, 32-entry host FIFO, per channel) and adds full SWD and JTAG hosts built from existing instructions, each with a pin-level test against a target model. The FIFO proofs now also run at depth 8 and at the chip's own depths, the full regression passes, and the timing cost of the deeper buffers is estimated in Section~\ref{sec:v073}. The v0.7.3 layout has not been built yet: the layout figures above are for v0.7.2. Section~\ref{sec:ai} states how AI tools were used and how their output was checked.
@@ -49,11 +52,11 @@ The first edition of this report (17 October) signed off v0.7.1: lint, synthesis
 
 \section{Summary}
 
-\begin{center}
-\begin{tabularx}{\linewidth}{@{}l L l@{}}
+\begin{xltabular}{\linewidth}{@{}l L l@{}}
 \toprule
 Check & What was run & Result \\
 \midrule
+\endhead
 RTL & v0.7.2: five corrections (Section~\ref{sec:fixes}) and a description in each file header & changed \\
 New proofs & Ten harnesses (Section~\ref{sec:new}): \sig{uart\_rx}, \sig{control\_unit}, \sig{return\_path}, \sig{entry\_dispatch} with \sig{frame\_buffer}, \sig{start\_router}, \sig{first\_counter}, \sig{header\_counter}, \sig{main\_counter}, \sig{end\_counter}, \sig{watchdog} & \pass{} 10/10 \\
 All proofs & Sixteen proofs, prove and cover tasks (\sig{scripts/formal.sh}); seventeen from v0.7.4 & \pass{} 16/16 \\
@@ -71,10 +74,12 @@ v0.7.3 layout & Needs a new \sig{gds} run; synthesis and timing estimates in Sec
 v0.7.4 RTL & Quad-SPI host link (\sig{qspi\_target}, strap, pin map) and the ASYNC sampling fix in \sig{line\_codec} (Section~\ref{sec:v074}) & changed \\
 v0.7.4 proofs & \sig{qspi\_target} (prove, free, cover; also at 2 clocks per SCK level); \sig{return\_path} on both links; \sig{line\_codec} task \sig{sample}; all seventeen proofs re-run & \pass{} 17/17 \\
 v0.7.4 mutation & \sig{qspi\_target} 119 faults: 115 killed, 4 equivalent, none survived; \sig{return\_path} re-run: the one QSPI-handshake survivor killed after the harness was strengthened; \sig{return\_path\_line}: a progress check added, 12 of 13 killed (the 13th killed by \sig{prove}); \sig{line\_codec\_sample} 24 targeted faults: 17 caught (15 by the bounded check, 2 only by the unbounded proof), 7 outside the property (Manchester) & \pass{} \\
+v0.7.5 RTL & 10BASE-T transmit: the end of packet on a Manchester line, two lines of \sig{line\_codec} (Section~\ref{sec:v075}) & changed \\
+v0.7.5 checks & New \sig{t\_ethernet\_tx} (8 checks) and cocotb ARP test; every test on both links again (70 directed test runs with 546 checks, and 38 random runs of 5,050 programs); all seventeen proofs re-run; lint; cocotb 9/9 on the RTL; 4 mutations of the change, 3 killed, 1 survivor explained & \pass{} 17/17 \\
+v0.7.5 layout & Not yet built: needs a new \sig{gds} run & pending \\
 v0.7.4 regression & Every test on the UART link (34 groups, 18 random seeds), every test again over quad SPI (\sig{QSPI\_ALL=1}: 31 groups, every seed), \sig{t\_qspi} at four SCK rates, \sig{t\_qspi} also on Verilator (every line of \sig{qspi\_target} covered), cocotb 8/8 on the RTL and on the synthesised CMOS5L netlist, lint & \pass{} \\
 \bottomrule
-\end{tabularx}
-\end{center}
+\end{xltabular}
 
 \section{v0.7.3: debug ports and deeper buffers}\label{sec:v073}
 
@@ -150,6 +155,32 @@ The fix is one term: no strobe on the clock of an edge (\sig{(rxCount == half) \
 \subsection{Cost}
 
 With the same synthesis flow as Section~\ref{sec:v073} (slow corner, fanout buffered, no wires), v0.7.4 is 24,687 cells and 471,651\,$\mu$m$^2$ against v0.7.3's 24,557 and 467,386: 130 cells, 0.9\,\% of the area. The worst register-to-register path is 8.92\,ns against 8.89 (within ABC's run-to-run variation) and is not in the new block: every path into or out of its 45 registers is under 1.8\,ns. The routed v0.7.4 layout has 4.94\,ns of slow-corner setup slack (v0.7.2: 4.76\,ns) at 49.7\,\% utilisation.
+
+\section{v0.7.5: 10BASE-T transmit}\label{sec:v075}
+
+\subsection{Why it was thought impossible, and why it is not}
+
+A 10BASE-T bit is 100\,ns, 5 clocks at 50\,MHz, so its middle falls between two clocks. The documents up to v0.7.4 concluded that transmit needed an even number of clocks per bit (a 40 or 60\,MHz clock). The line codec already sends an odd bit as $\lfloor\sig{DIV}/2\rfloor$ then $\lceil\sig{DIV}/2\rceil$ clocks, so at 5 clocks a bit goes out as 40\,ns then 60\,ns, with every bit boundary exact. What matters is how far each edge is from where it should be. A transmitter conformance test (UNH-IOL 10BASE-T MAU test suite, tests 14.1.10 and 14.1.11, citing IEEE 802.3 14.3.1.2.3; we read the test suite, not the standard) measures edges 8.0 and 8.5 bit times after another edge and allows $\pm$11\,ns through a model of the twisted pair, $\pm$20\,ns into 100\,$\Omega$. With the fixed 40/60 split, edges a whole number of bit times apart are exact and edges 8.5 bit times apart are 10\,ns off. Alternating the split from bit to bit (2 then 3 clocks, then 3 then 2), the obvious fix for an uneven bit, was worked out and rejected: it makes edges 8.0 bit times apart 20\,ns off. The fixed split is the best any single-edge clocking at 50\,MHz can do, so no new divider was built.
+
+\subsection{The test, and the bug it found}
+
+\sig{t\_ethernet\_tx} runs over the quad-SPI link (the UART link cannot feed a byte every 40 clocks). Chain A sends frames of 64, 128, 512 and 1,518 bytes with a random payload and the CRC-32 computed by the bench; chain B receives them on the same chip; and a software receiver decodes the captured pin from its edges alone, with its time base at 0 and $\pm$100\,ppm, as a network card with its own crystal would. Every frame must agree in all three, with a good FCS. The test also measures every bit's length, the edge-to-edge jitter at 8.0 and 8.5 bit times, the complement on the pair pin, and TP\_IDL; sends a 100\,ns link pulse between frames (a 2-bit NRZ frame, 1 then 0); and answers an ARP request that arrives on pin 6, with the reply built by the host and decoded by the software receiver at $+$100\,ppm.
+
+On v0.7.4 three of the four frames failed. The software receiver saw an extra short bit at the end, and TP\_IDL was 200\,ns, under 802.3's 250\,ns. Both came from the same place: after the last bit there is one clock in which the line shows the last level sent, and after a final 0 (second half low) that held the line low for a clock past the bit, so the rising edge into TP\_IDL came 80\,ns after the last middle edge instead of 60, and TP\_IDL then lasted two bit times from that late edge. The frames that passed were the ones ending in a 1. Two lines fix it, on a Manchester line with end of packet only: the level held after a bit is 1, so the rise into TP\_IDL falls on the bit boundary, and the end of packet lasts three bit times (TP\_IDL of 320\,ns after a final 0, 380\,ns after a final 1, against 802.3's 250 to 450). USB's end of packet and every other line are unchanged. The ARP case failed too, for a reason in the test: the receive program named pin 6 in \sig{LINE} and \sig{CLOCK} but left \sig{START}, \sig{MAIN} and \sig{END} on pin 0; each has its own pin field. The host library's \sig{eth\_rx\_setup} sets all five, and the ISA document says so.
+
+\subsection{Has prior verification survived?}
+
+The change is confined to a Manchester line with \sig{EOP} set. No formal property states the end-of-packet length; the line codec's entry-accounting proof leaves \sig{OUT} free, so it already covered the changed path, and it, the \sig{sample} task and the other sixteen proofs pass unchanged. The whole pin-level suite was run again on both links (\sig{QSPI\_ALL=1}): 70 directed test runs with 546 checks and 38 random runs of 5,050 programs, no failures, including \sig{t\_usb}, \sig{t\_manchester} and \sig{t\_ethernet}. Lint is clean, and the cocotb suite passes 9 of 9 on the RTL, including a new test that runs the ARP exchange through the Tiny Tapeout pins using only the host library's calls. The gate-level run is the \sig{gds} workflow's.
+
+Four mutations of the change were run against the tests. Undoing either line fails \sig{t\_ethernet\_tx}: the old end-of-packet length gives TP\_IDL of 220\,ns; the old held level gives a last bit 20\,ns short and 20\,ns of jitter. Applying the longer end of packet to every line fails \sig{t\_usb} (its end of packet becomes three bit times of SE0). Applying the held 1 to every line with \sig{EOP} survives \sig{t\_usb} and \sig{t\_crc}: on USB it changes only the one clock (20\,ns of a 667\,ns bit) between the last bit and SE0, which neither USB model looks at.
+
+\subsection{Cost}
+
+With the same synthesis flow (slow corner, \sig{scripts/synth\_ihp.sh}), v0.7.5 is 24,736 cells and 473,260\,$\mu$m$^2$ against v0.7.4's 24,687 and 471,651: 49 cells, 0.3\,\% of the area, within ABC's run-to-run variation. The new logic is an adder of the divider to twice itself, feeding the end-of-packet compare; its inputs are configuration registers that do not change during a frame, but timing analysis does not know that, so it is a new path. The routed v0.7.4 layout had 4.94\,ns of slow-corner slack; the v0.7.5 figure will come from the \sig{gds} run.
+
+\subsection{What is not known}
+
+Nothing has been sent to a network card. The 1\,ns between the measured 10\,ns and the $\pm$11\,ns limit is all that is left for the line driver and the cable; a receiver must accept $\pm$13.5\,ns, so a card is likely to accept the signal over a short cable, but that is an estimate. On hardware the host must also supply one \sig{DATA} every 0.8\,\textmu s once the 20 preloaded entries have gone, which the MicroPython example for the RP2040 cannot; it needs DMA into the PIO, or C.
 
 \section{Why more formal, and why this method}
 

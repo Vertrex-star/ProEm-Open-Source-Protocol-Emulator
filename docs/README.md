@@ -6,7 +6,7 @@ Every document is a PDF here, built from its LaTeX source in [latex/](latex/) by
 | Document | Read it for |
 | --- | --- |
 | [protocol_emulator_design.pdf](protocol_emulator_design.pdf) | The design reference: every block, the host protocol, protocol recipes with exact bytes, the test list, implementation results, limits and files. Start here. |
-| [protocol_emulator_isa.pdf](protocol_emulator_isa.pdf) | The instruction set (v0.7.1): every instruction and field, the return messages, example programs and the version history. |
+| [protocol_emulator_isa.pdf](protocol_emulator_isa.pdf) | The instruction set (v0.7.5): every instruction and field, the return messages, example programs (including 10BASE-T transmit and an ARP reply) and the version history. |
 | [standards_guide.pdf](standards_guide.pdf) | Tested receive and transmit programs for sixteen standards, from RS-485 to RC5 infrared, plus full SWD and JTAG hosts, and what the host still has to do for each. |
 | [line_codec.pdf](line_codec.pdf) | The line codec, signal by signal: tick sources, decoders, the transmit state machine, I2C conditions, the output stage. |
 | [branch_unit.pdf](branch_unit.pdf) | The branch unit: how the two BRANCH rules decide, their timing, and what the frame chain does with the result. |

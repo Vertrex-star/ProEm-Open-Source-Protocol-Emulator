@@ -324,7 +324,9 @@ assign sampleLeading = (edgeSel == 2'd2) || ((edgeSel == 2'd0) == !phaseAClock);
 assign shiftEdge = (edgeSel == 2'd1) ? clockRise : clockFall;
 assign clockHigh = !openDrain || clockIn;
 assign halfDone = txCount >= half;
-assign eopLength = twoBits;
+// End of packet: two bit times (USB SE0, or the generic high), three on a Manchester line, where it is 10BASE-T's
+// TP_IDL: 2.5 to 4.5 bit times from the last rising edge, here 3.2 after a final 0 and 3.8 after a final 1.
+assign eopLength = manchester ? (twoBits + {1'b0, div}) : twoBits;
 
 always_comb begin
 	if (generating) begin
@@ -465,7 +467,9 @@ always_ff @(posedge clk or negedge rst_n) begin
 						if (generating && !sampleLeading) begin
 							genTick <= 1'b1;
 						end
-						holdLevel <= level;
+						// On a Manchester line with an end of packet, the clock between the last bit and TP_IDL is already high,
+						// so after a final 0 the rising edge of TP_IDL falls on the bit boundary (v0.7.5).
+						holdLevel <= (manchester && eopEnable) ? 1'b1 : level;
 						if (willStuff) begin
 							stuffing <= 1'b1;
 						end else begin

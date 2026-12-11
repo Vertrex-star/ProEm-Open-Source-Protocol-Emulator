@@ -25,6 +25,7 @@
 \newcommand{\vseventwo}{\textcolor{sevenc}{\textsf{\small v0.7.2}}}
 \newcommand{\vseventhree}{\textcolor{sevenc}{\textsf{\small v0.7.3}}}
 \newcommand{\vsevenfour}{\textcolor{sevenc}{\textsf{\small v0.7.4}}}
+\newcommand{\vsevenfive}{\textcolor{sevenc}{\textsf{\small v0.7.5}}}
 \newcommand{\sig}[1]{\texttt{#1}}
 \setlist{itemsep=2pt,topsep=4pt}
 \setlength{\parskip}{4pt}
@@ -33,12 +34,12 @@
 \pagestyle{fancy}
 \fancyhf{}
 \lhead{\small Paul Vincent Bezzina \textbar{} ProEm - Open Source Protocol Emulator}
-\rhead{\small ISA draft v0.7.4}
+\rhead{\small ISA draft v0.7.5}
 \cfoot{\small\thepage}
 
-\title{ProEm Instruction Set\\\large Draft v0.7.4}
+\title{ProEm Instruction Set\\\large Draft v0.7.5}
 \author{Paul Vincent Bezzina}
-\date{4 December 2026}
+\date{11 December 2026}
 
 \begin{document}
 \maketitle
@@ -57,7 +58,7 @@ Everything in this document is implemented in the RTL and tested end to end at p
 \item \textbf{Link} (\sig{LINK}). The rate of the return UART; the instruction line sets its own rate from the first byte, \texttt{0x55}. \vsevenfour{} A strap at reset can select a quad-SPI host link instead, which carries the same instruction bytes and the same return messages four bits at a time in both directions at once (section~\ref{sec:qspi}).
 \end{enumerate}
 
-Tags show the version that added a feature: \new, \vfive, \vsix, \vseven, \vseventwo, \vseventhree, \vsevenfour. Section~\ref{sec:history} lists the changes in each version.
+Tags show the version that added a feature: \new, \vfive, \vsix, \vseven, \vseventwo, \vseventhree, \vsevenfour, \vsevenfive. Section~\ref{sec:history} lists the changes in each version.
 
 \section{Frame chain recap}
 
@@ -475,7 +476,7 @@ Every input pin passes through a two-flop synchroniser and one more register bef
 \item A generated clock only runs while there is work: the TX sender has a bit waiting or a read block is waiting for one (\sig{listen}). It never runs past the data.
 \item \sig{ETK} selects \sig{end\_tick}: \texttt{00} same as \sig{tick}, \texttt{01} every system clock, \texttt{10} the decoder's mid-bit strobe (every bit time, including stuffed bits).
 \item \vseven{} \sig{DIV} is 22 bits: bytes 3--4 hold \sig{DIV[15:0]} and byte 2 bits 5--0 hold \sig{DIV[21:16]}, so it reaches 4\,194\,303 clocks (12\,bit/s at 50\,MHz). Earlier programs leave those bits 0.
-\item \sig{DIV} is in system clocks (50\,MHz). UART at 115\,200 baud: 434. USB low speed: 33 (1.515\,Mb/s, within $\pm$1.5\,\%). 10BASE-T receive: 5. I\textsuperscript{2}C at 100\,kHz generated: 250 (half period). Manchester transmit needs an even \sig{DIV}, so 10BASE-T transmit needs a 40 or 60\,MHz clock.
+\item \sig{DIV} is in system clocks (50\,MHz). UART at 115\,200 baud: 434. USB low speed: 33 (1.515\,Mb/s, within $\pm$1.5\,\%). 10BASE-T receive: 5. I\textsuperscript{2}C at 100\,kHz generated: 250 (half period). Manchester transmit splits each bit into $\lfloor\sig{DIV}/2\rfloor$ then $\lceil\sig{DIV}/2\rceil$ clocks; with an odd \sig{DIV} the first half is a clock shorter. 10BASE-T transmit: 5, half bits of 40 and 60\,ns, within the 802.3 jitter limits (section~\ref{sec:eth}).
 \item In I\textsuperscript{2}C mode (\sig{OUT}) a generated SCL is low for the first half of each bit and high for the second, whatever \sig{IDLE} says; the bus idles high between transactions.
 \end{itemize}
 
@@ -500,7 +501,7 @@ Field & Meaning \\
 \sig{DRIVE} & \texttt{00} off (after reset and \sig{CLEAR}), \texttt{01} push-pull while a packet is being sent (\vseven{} released during generated read bits and between entries of a generated-clock frame, so a shared data line can be read), \texttt{10} open drain on data and clock (drive low for 0, release for 1), \texttt{11} push-pull always. \\
 \sig{IDLE} & Data level between frames with \texttt{DRIVE = 11} (1 for a UART line). \\
 \sig{PAIR} & Drive the complement on the pair output (USB D$-$). \\
-\sig{EOP} & At the end of each frame send an end of packet: two bit times of SE0 then one of J on a pair (USB), or two bit times high (10BASE-T). \\
+\sig{EOP} & At the end of each frame send an end of packet: two bit times of SE0 then one of J on a pair (USB), or, on a single line, the line high: two bit times, or \vsevenfive{} on a Manchester line 10BASE-T's TP\_IDL, which starts at the end of the last bit (rising there after a final 0) and lasts three bit times. \\
 \sig{I2C} & With a generated clock (controller): send START before the first byte, Sr for a repeated-START entry, and STOP after each frame. \vfive{} With a SYNC clock on SCL (target): detect START, repeated START and STOP on \sig{LINE}'s \sig{PIN\_A} (SDA) and the clock pin (SCL); start driving a bit only after SCL falls, and release SDA after the falling edge that ends it. A STOP or repeated START ends a MAIN with \sig{WE} normally; anywhere else in a frame it aborts the frame. \\
 \sig{CSH} & Select output active high (0: active low, as SPI chip select). It is active from the frame's START until its last bit has gone out. \\
 \bottomrule
@@ -712,10 +713,56 @@ SPI controller & Chain A: \sig{CLOCK} GENERATE; \sig{OUT} push-pull; \sig{START}
 SPI target & Chain B reads MOSI with \sig{CLOCK} SYNC on the master's SCK; chain A answers on MISO with \sig{CLOCK} SYNC too, changing on the other edge. \\
 PS/2 device to host & \sig{CLOCK} SYNC, falling edge of the device clock; \sig{START} read 1 bit = 0; \sig{MAIN} read 10 bits. \\
 10BASE-T RX & \sig{LINE} Manchester IEEE; \sig{CLOCK} RECOVER, \sig{DIV} = 5, \sig{end\_tick} every clock; \sig{START} read 8 bits \texttt{0xD5}; \sig{HDR 1}--\sig{6} compare the destination MAC; \sig{MAIN} read with \sig{WE}; \sig{END} on the raw line, 8 ones; \sig{LINK} 4. \\
-Manchester TX & \sig{LINE} Manchester; \sig{CLOCK} RECOVER, even \sig{DIV}; \sig{OUT} drive while sending, \sig{EOP}; preamble from \sig{START} and six write headers, then \sig{DATA}. \\
+Manchester TX & \sig{LINE} Manchester; \sig{CLOCK} RECOVER, \sig{DIV} $\ge$ 5; \sig{OUT} drive while sending, \sig{EOP}; preamble from \sig{START} and six write headers, then \sig{DATA}. 10BASE-T: section~\ref{sec:eth}. \\
 \bottomrule
 \end{tabularx}
 \end{center}
+
+\subsection{10BASE-T transmit, and an ARP reply \vsevenfive}\label{sec:eth}
+
+ProEm transmits 10BASE-T at 50\,MHz over the quad-SPI host link (section~\ref{sec:qspi}); on the UART link the host cannot feed \sig{DATA} fast enough. A 100\,ns bit is 5 clocks, sent as a 2-clock first half and a 3-clock second half (40 and 60\,ns), so every bit boundary is on time: edges a whole number of bit times apart are exact, and edges 8.5 bit times apart are 10\,ns off. A transmitter conformance test allows $\pm$11\,ns through the twisted-pair model and $\pm$20\,ns into 100\,$\Omega$, and a receiver must accept $\pm$13.5\,ns (UNH-IOL 10BASE-T MAU test suite, tests 14.1.10, 14.1.11 and 14.2.2, citing IEEE 802.3 14.3.1.2.3 and 14.3.1.3.1); 1\,ns of the $\pm$11\,ns is left for the line driver and the cable. Alternating the split from bit to bit was considered and rejected: it puts edges 8.0 bit times apart 20\,ns off. After the last bit, \sig{OUT}'s \sig{EOP} sends TP\_IDL: 320\,ns from the last rising edge after a final 0, 380\,ns after a final 1 (802.3: 250 to 450\,ns).
+
+The host computes the CRC-32 frame check sequence (the CRC unit is at most 16 bits wide), and between frames sends a normal link pulse at least every 16\,ms. Chain A transmits on pin 0 with the complement on its pair pin (TD+ and TD$-$, through a line driver and magnetics); chain B receives on pin 6 (RD+ and RD$-$ through magnetics and a differential receiver). \texttt{host/proem\_host.py} builds these bytes (\sig{eth\_tx\_setup}, \sig{eth\_rx\_setup}, \sig{eth\_tx\_frame}, \sig{eth\_link\_pulse}, \sig{arp\_reply}).
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Instruction & Bytes & Job \\
+\midrule
+\multicolumn{3}{@{}l}{\textit{Chain B: receive on pin 6, every frame, until halted}} \\
+\sig{HALT}, \sig{CLEAR} & \texttt{88 98} & Stop and reset chain B \\
+\sig{LINE} & \texttt{A8 66 00} & Manchester (IEEE) on pin 6 \\
+\sig{CLOCK} & \texttt{B8 C6 40 00 05} & RECOVER from pin 6, 5 clocks per bit, \sig{end\_tick} every clock \\
+\sig{START} & \texttt{18 08 06 D5} & Wait for the SFD \texttt{0xD5} on pin 6 \\
+\sig{MAIN} & \texttt{38 26 00 00} & Read with \sig{WE} on pin 6, to the end of the frame \\
+\sig{END} & \texttt{48 46 00 00 FF} & Eight bit times high on raw pin 6: TP\_IDL \\
+\sig{RUN} & \texttt{78} & Continuous \\
+\multicolumn{3}{@{}l}{\textit{Chain A: transmit on pin 0, loaded once}} \\
+\sig{HALT}, \sig{CLEAR} & \texttt{80 90} & Stop and reset chain A \\
+\sig{LINE} & \texttt{A0 60 00} & Manchester (IEEE) on pin 0 \\
+\sig{CLOCK} & \texttt{B0 C0 00 00 05} & Timed, 5 clocks per bit \\
+\sig{OUT} & \texttt{D0 58} & Drive while sending, complement on the pair pin, TP\_IDL \\
+\sig{START}, \sig{HDR 1}--\sig{6} & \texttt{10 88 00 55}, \texttt{21 88 00 55}, \ldots & Write the 56-bit preamble \\
+\multicolumn{3}{@{}l}{\textit{Chain A: each frame}} \\
+\sig{MAIN} & \texttt{30 40 02 08} & Write 520 bits: the SFD and a 64-byte frame \\
+\sig{DATA} $\times$ 20, \sig{RUN WRITE} & \texttt{C7 D5 C7 00} \ldots\ \texttt{72} & The SFD and 19 bytes, then send \\
+\sig{DATA} $\times$ 45 & \texttt{C7 xx} \ldots & The rest, HOST\_FULL checked before each \\
+\multicolumn{3}{@{}l}{\textit{Chain A: a link pulse, then reload the transmit program}} \\
+\sig{LINE}, \sig{CLOCK}, \sig{OUT} & \texttt{A0 00 00}, \texttt{B0 40 00 00 05}, \texttt{D0 50} & NRZ, ASYNC, 5 clocks per bit \\
+\sig{START}, \sig{RUN WRITE} & \texttt{10 82 00 01 72} & Two bits, 1 then 0: 100\,ns high \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Every receive instruction names pin 6: \sig{LINE}, \sig{CLOCK}, \sig{START}, \sig{MAIN} and \sig{END} each have their own pin field, and one left at 0 waits on the wrong pin. Chain B returns each frame as 8-bit entries and then status \texttt{01}. The host checks the FCS (the CRC-32 over the whole frame, FCS included, is \texttt{0x2144DF1C}); if the frame is an ARP request (type \texttt{0806}, opcode 1) for its address, it builds the reply (destination and target the requester, opcode 2, sender its own MAC and IP), pads it to 60 bytes, appends the FCS, and sends it as above. For a request from \texttt{00:1B:21:3A:4F:5C} (192.168.1.10) for 192.168.1.50, the reply from \texttt{02:50:72:6F:45:6D} is
+
+\begin{lstlisting}
+00 1B 21 3A 4F 5C  02 50 72 6F 45 6D  08 06  00 01 08 00 06 04 00 02
+02 50 72 6F 45 6D  C0 A8 01 32  00 1B 21 3A 4F 5C  C0 A8 01 0A
+(18 bytes of padding, 00)  0C F2 79 98
+\end{lstlisting}
+
+On the line it takes 58\,\textmu s: 72 bytes with the preamble and SFD, 40 clocks each, then TP\_IDL. Once the 20 preloaded entries are going out, the host must supply one \sig{DATA} every 40 clocks (0.8\,\textmu s), or the frame ends in an underrun; a byte crosses the quad-SPI link in 12 clocks, so the link can, but the host's own loop must too (on an RP2040, DMA into the PIO, or C). Tested in \sig{t\_ethernet\_tx} (frames of 64 to 1,518 bytes, timing measured, decoded by a software receiver at 0 and $\pm$100\,ppm and by chain B; the ARP exchange) and in cocotb through the Tiny Tapeout pins. Not yet tried against a network card.
 
 \subsection{I\textsuperscript{2}C target at address 0x42 \vfive}
 
@@ -770,6 +817,13 @@ C7 id[10:3]   C2 id[2:0]   C7 data   72
 A lost arbitration stops the chip driving within the same bit and reports \texttt{C2}; the winning frame continues undisturbed on the line and can be received by the other chain. The arbitration test runs without bit stuffing. \vsix{} \sig{LINE} \sig{STUFF} = 5 with \sig{SANY} = 1 is now tested on its own: a CAN frame with stuffing is received, its CRC-15 checked, and the acknowledge driven into the ACK slot, both from a node model and chip to chip.
 
 \section{Version history}\label{sec:history}
+
+\subsection{v0.7.5 (11 December): 10BASE-T transmit}
+
+No new instructions and no new fields. 10BASE-T transmit at 50\,MHz, previously documented as impossible, turned out to need no new divider: the existing split of an odd bit into $\lfloor\sig{DIV}/2\rfloor$ and $\lceil\sig{DIV}/2\rceil$ clocks is within 802.3's transmit jitter limits (section~\ref{sec:eth}). Only the end of the frame was wrong, and is corrected:
+\begin{itemize}
+\item \sig{OUT} \sig{EOP} on a Manchester line: after a final 0, the line stayed low for one clock after the bit before going high, and the end of packet lasted two bit times. A receiver saw a short extra bit and TP\_IDL of 200\,ns, below 802.3's 250\,ns. The line now goes high at the end of the bit, and the end of packet lasts three bit times on a Manchester line (320\,ns after a final 0, 380\,ns after a final 1). Lines that are not Manchester coded, and the USB end of packet, are unchanged.
+\end{itemize}
 
 \subsection{v0.7.4 (4 December): quad-SPI host link, and a receive sampling fix}
 
@@ -871,7 +925,7 @@ These remove the limits found while testing fifteen further standards. Every fie
 Feature & State & Note \\
 \midrule
 Frame chain, control unit, groups, \sig{RUN} modes, END pair, \sig{SR}, \sig{HALT}, \sig{CLEAR}, \sig{DATA} & In RTL, tested & 1,800 random programs at pin level plus the tests below \\
-Line codec: NRZ, NRZI pair, Manchester, stuffing, SYNC, ASYNC, GENERATE, RECOVER & In RTL, tested & UART, SPI in all four modes, I\textsuperscript{2}C, PS/2, 10BASE-T RX, Manchester TX, USB low speed RX and TX; formal proof of the codec's entry accounting and output enables \\
+Line codec: NRZ, NRZI pair, Manchester, stuffing, SYNC, ASYNC, GENERATE, RECOVER & In RTL, tested & UART, SPI in all four modes, I\textsuperscript{2}C, PS/2, 10BASE-T RX and \vsevenfive{} TX, Manchester TX, USB low speed RX and TX; formal proof of the codec's entry accounting and output enables \\
 \sig{OUT}, \sig{LINK}, auto-baud, return link & In RTL, tested & Every test reads its results back over the return UART \\
 Quad-SPI host link \vsevenfour & In RTL, tested & Formal proof of the link target (every byte delivered, every result returned once, in order, with any CS\_n pattern); every test also run over quad SPI; SCK clk/6 to clk/40, CS\_n cut short at random, flow control, 1518-byte 10BASE-T frames; cocotb on the real pins \\
 \sig{BRANCH}, \sig{ANY}, I\textsuperscript{2}C target, streaming and underrun \vfive & In RTL, tested & I\textsuperscript{2}C target, full SWD host, JTAG host on both chains, CAN-style tests, 600 random branch programs, cocotb controller-to-target loopback \\
@@ -888,6 +942,7 @@ Known limits:
 \item The instruction link rate sets how fast \sig{DATA} can feed a fixed-timing line during a frame (about 1.2\,Mbaud UART at 7 clocks per bit on the UART link, about 16\,Mbit/s on quad SPI); faster lines must be preloaded or end with an underrun.
 \item A host entry waiting for the return link holds up the wire entries behind it; I\textsuperscript{2}C just stretches SCL, but a timed transmit would pause, and an I\textsuperscript{2}C target above 1\,MHz can answer late after a repeated START. The CRC and the reply are exempt: they reach the line codec directly.
 \item A generated clock needs \sig{DIV} $\ge$ 4, because input pins reach the logic three clocks late.
+\item \vsevenfive{} 10BASE-T transmit needs the quad-SPI link and a host that sends one \sig{DATA} every 0.8\,\textmu s once the preloaded entries have gone; the host computes the FCS and sends the link pulses. It has been tested against models, not a network card.
 \end{enumerate}
 
 \end{document}

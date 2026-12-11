@@ -5,7 +5,7 @@
 # Author: Paul Vincent Bezzina
 # Language: Python
 # Description: Builds the instruction bytes of the ISA, decodes the results, and frames both for either host link (the UART
-# pins, or quad SPI from v0.7.4). Also the SWD and JTAG host sequences built from existing instructions.
+# pins, or quad SPI from v0.7.4). Also the SWD, JTAG and 10BASE-T (v0.7.5) host sequences built from existing instructions.
 # =============================================================================
 
 SYNC, ASYNC, GENERATE, RECOVER = 0, 1, 2, 3
@@ -26,6 +26,10 @@ def hdr(ch, n, val, cyc, cap, wr, grp=0, sr=0, any_value=0, seek=0):
 
 def main(ch, bits, direction, we=0, ack=0, pin=0, sr=0):
     return [_op(3, ch), (direction << 6) | (we << 5) | (ack << 4) | (sr << 3) | (pin & 7), (bits >> 8) & 0xFF, bits & 0xFF]
+
+
+def end(ch, length, pin_a, pattern, pair=0, inv=0, err=0, pin_b=0):
+    return [_op(4, ch), ((length & 31) << 3) | (pin_a & 7), (pair << 7) | (inv << 6) | (err << 5) | (pin_b & 7), (pattern >> 8) & 0xFF, pattern & 0xFF]
 
 
 def order(ch, msb):
@@ -322,3 +326,85 @@ def jtag_dr_tms(n):
 def jtag_ir_tms(n):
     """From Run-Test/Idle: shift n IR bits (first shift is cycle 4) and return to Run-Test/Idle."""
     return [1, 1, 0, 0] + [0] * (n - 1) + [1, 1, 0]
+
+
+# -----------------------------------------------------------------------------
+# 10BASE-T Ethernet at 50 MHz (tested in sim/t_ethernet_tx.cpp and test/test.py, v0.7.5). Quad-SPI host link only: a
+# DATA entry costs 24 clocks on that link and a byte takes 40 on the line, so the host keeps ahead; on the UART pins it
+# cannot. Transmit on a channel's data pin with its pair pin as the complement (TD+ and TD-, through a line driver and
+# the magnetics); receive on any pin through a receiver (an RS-422 receiver or a comparator) and the magnetics. The host
+# computes and checks the CRC-32 frame check sequence (ProEm's CRC unit is at most 16 bits wide). The host also sends
+# a normal link pulse at least every 16 ms (eth_link_pulse), or a network card reports no link.
+# -----------------------------------------------------------------------------
+ETH_DIV = 5          # clocks per bit at 50 MHz; transmit half bits are 2 and 3 clocks (40 and 60 ns)
+ETH_PRELOAD = 20     # entries loaded before RUN WRITE (the host FIFO holds 32)
+
+
+def crc32(data_bytes):
+    """IEEE 802.3 CRC-32, as sent in the frame check sequence (reflected, initial and final value all ones)."""
+    c = 0xFFFFFFFF
+    for b in data_bytes:
+        c ^= b
+        for _ in range(8):
+            c = (c >> 1) ^ (0xEDB88320 if c & 1 else 0)
+    return c ^ 0xFFFFFFFF
+
+
+def eth_fcs(frame):
+    """Destination .. payload (padded to 60 bytes) -> the same with the four FCS bytes, low byte first."""
+    frame = list(frame) + [0] * max(0, 60 - len(frame))
+    c = crc32(frame)
+    return frame + [(c >> (8 * i)) & 0xFF for i in range(4)]
+
+
+def eth_fcs_ok(frame):
+    """True if a received frame (destination .. FCS) has a good FCS: the CRC over all of it leaves 0x2144DF1C."""
+    return len(frame) >= 64 and crc32(frame) == 0x2144DF1C
+
+
+def eth_tx_setup(ch=0, pin=0):
+    """Manchester transmit on the data pin, complement on the pair pin, TP_IDL after the frame. START and HDR 1..6 send
+    the 56-bit preamble; each frame then sends the SFD and the frame from DATA (eth_tx_frame)."""
+    prog = halt(ch) + clear(ch) + line(ch, 3, pin) + clock(ch, RECOVER, ETH_DIV) + out(ch, 1, pair=1, eop=1)
+    prog += start(ch, 0x55, 8, 0, 1)
+    for n in range(1, 7):
+        prog += hdr(ch, n, 0x55, 8, 0, 1)
+    return prog
+
+
+def eth_tx_frame(ch, frame, preload=ETH_PRELOAD):
+    """One frame (destination .. FCS) after eth_tx_setup. Returns (first, rest): send first, then rest with HOST_FULL
+    checked before each DATA. MAIN covers the SFD and the frame."""
+    wire = [0xD5] + list(frame)
+    first = main(ch, 8 * len(wire), 1)
+    rest = []
+    for i, b in enumerate(wire):
+        (first if i < preload else rest).extend(data(ch, 8, b))
+    return first + run(ch, 2), rest
+
+
+def eth_rx_setup(ch=1, pin=6):
+    """Receive frames on one pin, continuously: wait for the SFD, read the frame until TP_IDL (eight bit times high on
+    the raw line), one status per frame. LINE, CLOCK, START, MAIN and END must all name the same pin."""
+    return (halt(ch) + clear(ch) + line(ch, 3, pin) + clock(ch, RECOVER, ETH_DIV, pin=pin, etk=1)
+            + start(ch, 0xD5, 8, 0, 0, pin=pin) + main(ch, 0, 0, we=1, pin=pin) + end(ch, 8, pin, 0xFF) + run(ch, 0))
+
+
+def eth_link_pulse(ch=0, pin=0):
+    """A normal link pulse: 100 ns high, as a 2-bit NRZ frame (1 then 0) at 10 Mb/s. Reload eth_tx_setup afterwards."""
+    return halt(ch) + clear(ch) + line(ch, 0, pin) + clock(ch, ASYNC, ETH_DIV) + out(ch, 1, pair=1) + start(ch, 0x01, 2, 0, 1) + run(ch, 2)
+
+
+def arp_reply(frame, my_mac, my_ip):
+    """If frame (destination .. FCS, as received) is an ARP request for my_ip, return the reply (with its FCS) to send;
+    otherwise None."""
+    f = list(frame)
+    if len(f) < 42 or f[12:14] != [0x08, 0x06] or f[14:22] != [0x00, 0x01, 0x08, 0x00, 0x06, 0x04, 0x00, 0x01]:
+        return None
+    if f[38:42] != list(my_ip):
+        return None
+    sender_mac, sender_ip = f[22:28], f[28:32]
+    reply_frame = (sender_mac + list(my_mac) + [0x08, 0x06]
+                   + [0x00, 0x01, 0x08, 0x00, 0x06, 0x04, 0x00, 0x02]
+                   + list(my_mac) + list(my_ip) + sender_mac + sender_ip)
+    return eth_fcs(reply_frame)

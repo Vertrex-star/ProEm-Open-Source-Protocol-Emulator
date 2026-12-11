@@ -12,11 +12,11 @@ back to the host on `uo[4]`. These are the Tiny Tapeout UART pins, so the demo b
 the link to its USB serial port. With `ui[2]` held high while reset is released, the chip uses a
 quad-SPI host link instead (v0.7.4): SCK on `ui[0]`, CS_n on `ui[1]`, instructions on `ui[7:4]` and
 results on `uo[3:0]`, four bits each way per SCK cycle, fast enough to return a full-size 10BASE-T
-frame.
+frame and (v0.7.5) to feed 10BASE-T transmit.
 
 Each channel is a frame chain (START, up to six headers, MAIN, END and a watchdog) behind a line
 codec, so the same hardware speaks UART, SPI (controller in all four modes, and target), I2C
-(controller with clock stretching, and target), PS/2, 10BASE-T receive (Manchester) and USB low
+(controller with clock stretching, and target), PS/2, 10BASE-T receive and transmit (Manchester; transmit over the quad-SPI link) and USB low
 speed (NRZI with bit stuffing). Two `BRANCH` rules per channel let a frame change direction or abort on a field it has
 just received, which gives I2C target mode, a full SWD host and CAN-style arbitration; JTAG runs
 on both channels together. A CRC unit per channel checks or appends any CRC of 1 to 16 bits, and a reply pattern
@@ -88,5 +88,6 @@ full pin-level test suite for every standard is in `sim/` (`scripts/run.sh`).
 
 None required. For I2C add pull-up resistors on the pads you use for SDA and SCL. For USB low
 speed as a device, add a 1.5 kOhm pull-up on D-. For 10BASE-T receive use an isolation
-transformer and a comparator in front of the input pad. For CAN, LIN, RS-485 or K-Line add the
+transformer and a comparator in front of the input pad; to transmit, a line driver on the data pin and
+its pair pin (TD+ and TD-) and the transformer. The host computes the CRC-32 and sends the link pulses. For CAN, LIN, RS-485 or K-Line add the
 matching transceiver; the select output can drive an RS-485 driver enable.

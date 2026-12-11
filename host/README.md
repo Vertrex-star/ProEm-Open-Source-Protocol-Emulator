@@ -155,3 +155,40 @@ prog += ph.crc_b(1, append=1)
 A read frame with the check on returns `('crc', channel, good, checked)` from `decode_return()`
 just before its status. `branch(ch, rule, hit, miss, src=1, block=1)` makes a rule act on the
 same result.
+
+## 10BASE-T Ethernet and an ARP reply (v0.7.5)
+
+ProEm sends and receives 10BASE-T at 50 MHz over the quad-SPI link; the host supplies the frame
+check sequence and the link pulses. The helpers:
+
+| Function | Does |
+| --- | --- |
+| `eth_rx_setup(ch=1, pin=6)` | Receive frames on one pin, continuously: wait for the SFD, read to TP_IDL, one status per frame |
+| `eth_tx_setup(ch=0, pin=0)` | Manchester transmit on the data pin, complement on the pair pin, 7-byte preamble from START and HDR 1 to 6, TP_IDL at the end |
+| `eth_tx_frame(ch, frame)` | One frame (destination to FCS): returns `(first, rest)`; `first` holds MAIN, the SFD and the first 19 bytes, and RUN WRITE |
+| `eth_link_pulse(ch=0, pin=0)` | A 100 ns normal link pulse; send one at least every 16 ms between frames, then `eth_tx_setup` again |
+| `crc32()`, `eth_fcs()`, `eth_fcs_ok()` | The CRC-32, a frame padded to 60 bytes with its FCS appended, and the check of a received frame |
+| `arp_reply(frame, my_mac, my_ip)` | The reply to an ARP request for `my_ip`, with its FCS, or `None` |
+
+An ARP responder, with `link` a quad-SPI link object that sends instruction bytes with HOST_FULL
+checked before each `DATA` (as `QspiLink.send` in `qspi_rp2040.py` does) and collects what chain B
+reads:
+
+```python
+MY_MAC, MY_IP = [0x02, 0x50, 0x72, 0x6F, 0x45, 0x6D], [192, 168, 1, 50]
+link.send(ph.eth_rx_setup(1, pin=6) + ph.eth_tx_setup(0, pin=0))
+while True:
+    frame = link.next_frame(1)          # the 8-bit entries of one frame from chain B, ended by its status
+    reply = ph.arp_reply(frame, MY_MAC, MY_IP) if ph.eth_fcs_ok(frame) else None
+    if reply:
+        first, rest = ph.eth_tx_frame(0, reply)
+        link.send(first + rest)
+```
+
+`test/test.py` (`test_ethernet_arp_reply`) runs this exchange through the Tiny Tapeout pins, and
+`sim/t_ethernet_tx.cpp` runs it with the frame timing measured. Two things matter on real
+hardware. First, after the first 20 entries the host must keep up with the line, one `DATA` every
+0.8 µs, which on an RP2040 means feeding the PIO by DMA or from C; the MicroPython loop in
+`qspi_rp2040.py` is far too slow and the frame would end in an underrun. Second, the pins need
+a line driver and magnetics to transmit, and a differential receiver (an RS-422 receiver or a
+comparator) and magnetics to receive. This has not been tried with a network card.

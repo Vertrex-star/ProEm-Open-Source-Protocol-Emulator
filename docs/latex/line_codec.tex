@@ -35,7 +35,7 @@
 
 \title{ProEm: The Line Codec\\\large \sig{src/core/line\_codec.sv}}
 \author{Paul Vincent Bezzina}
-\date{17 October 2026, revised 5 December 2026}
+\date{17 October 2026, revised 11 December 2026}
 
 \begin{document}
 \maketitle
@@ -167,7 +167,8 @@ Signal & Definition & Meaning \\
 \sig{i2cTarget} & \sig{i2c} and \sig{source} = SYNC & I\textsuperscript{2}C target: SCL is an input. \\
 \sig{half} & \sig{div} $\gg$ 1 & Half a bit. All the timers are 22 bits wide, like \sig{div}, so the slowest bit is 4\,194\,303 clocks (84\,ms at 50\,MHz). \\
 \sig{blank} & $\lfloor 3\,\sig{div} / 4 \rfloor$ & Manchester edge blanking window. \\
-\sig{twoBits} & 2 $\times$ \sig{div} & Manchester lock timeout, and the length of the end of packet. \\
+\sig{twoBits} & 2 $\times$ \sig{div} & Manchester lock timeout. \\
+\sig{eopLength} & 3 $\times$ \sig{div} on a Manchester line, else \sig{twoBits} & Length of the end of packet on a single line (v0.7.5). \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -450,7 +451,7 @@ Code & \sig{bitLevel} \\
 \midrule
 NRZ & \sig{sendBit}. \\
 NRZI & \sig{nrziLevel}, which toggles for every 0 and holds for every 1 (updated together with \sig{sendBit}). \\
-Manchester & On a timed line, \sig{!sendBit} for the first half of the bit and \sig{sendBit} for the second (XOR \sig{thomas}), so a 1 is a low-to-high middle edge. \sig{div} must be even. \\
+Manchester & On a timed line, \sig{!sendBit} for the first half of the bit and \sig{sendBit} for the second (XOR \sig{thomas}), so a 1 is a low-to-high middle edge. The first half lasts \sig{half} = $\lfloor\sig{div}/2\rfloor$ clocks and the second the rest, so with an odd \sig{div} the second half is a clock longer: 40 and 60\,ns for 10BASE-T at 50\,MHz, with every bit boundary on time. \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -486,9 +487,11 @@ and waits for SCL to fall (\sig{startWait}) before driving each new bit, so its 
 When the end is pending, a packet is active and \sig{eop} is set, \sig{T\_EOP} sends:
 \begin{itemize}
 \item on a pair (USB): two bit times of SE0 (both outputs low, \sig{se0Out}), then one bit time of J, then the line is released;
-\item on a single line (10BASE-T): two bit times high.
+\item on a single line: high for \sig{eopLength}, two bit times, or three on a Manchester line, which is 10BASE-T's TP\_IDL (802.3: 250 to 450\,ns from the last rising edge).
 \end{itemize}
 The NRZI level is reset afterwards, so the next packet starts from J again.
+
+\paragraph{TP\_IDL (v0.7.5).} Between the last bit and \sig{T\_EOP} there is one clock in which the line shows \sig{holdLevel}. Until v0.7.4 that was the last level sent, so after a final 0 (second half high) the line stayed low for a clock after the bit and only then went high: a receiver saw an extra short half bit, and TP\_IDL was two bit times from that late edge, 200\,ns, under 802.3's minimum. On a Manchester line with \sig{eop} set, \sig{holdLevel} is now set to 1 at the end of the last bit, so the rising edge after a final 0 falls on the bit boundary, and the end of packet lasts three bit times: TP\_IDL is 320\,ns after a final 0 and 380\,ns after a final 1, measured from the last rising edge. \sig{holdLevel} is set at the end of every bit, so the same high level would also show if the next entry came late in the middle of a frame; a Manchester frame is broken by a late entry either way (the receiver sees a missing transition), and the frame chain reports it as an underrun. A pair line (USB) and lines that are not Manchester coded are unchanged. Found by \sig{t\_ethernet\_tx}, which decodes the transmitted frame in software.
 
 \subsection{Waiting on the receive grid}
 
@@ -587,7 +590,7 @@ SYNC & the sampling edge \\
 \section{Limits and rules of thumb}
 
 \begin{itemize}
-\item \textbf{Manchester receive} needs at least 5 clocks per bit; \textbf{Manchester transmit} needs an even \sig{div}.
+\item \textbf{Manchester receive} needs at least 5 clocks per bit; \textbf{Manchester transmit} needs at least 5; with an odd \sig{div} the second half bit is a clock longer than the first.
 \item \textbf{Generated clocks} need \sig{div} $\ge$ 4 clocks per half period.
 \item \textbf{Read-back on a timed line} needs at least 8 clocks per bit (three clocks of input pipeline).
 \item \textbf{Seamless transmit} needs the next entry waiting before the current one ends; otherwise the line pauses for at least one clock and a timed bit is stretched.
@@ -606,7 +609,7 @@ Codec feature & Tests \\
 \midrule
 Bit timer, NRZ, re-centring & \sig{t\_uart} (sender 2\,\% fast and slow), \sig{t\_stream}, cocotb UART tests \\
 NRZI pair, SE0/SE1, unstuffing, end of packet & \sig{t\_usb}, \sig{t\_crc} (USB) \\
-Manchester decode and encode & \sig{t\_ethernet} (jittered line, 50 and 60\,MHz), \sig{t\_manchester} \\
+Manchester decode and encode & \sig{t\_ethernet} (jittered line, 50 and 60\,MHz), \sig{t\_manchester}, \sig{t\_ethernet\_tx} (10BASE-T timing and TP\_IDL, v0.7.5) \\
 Stuffing with \sig{stuffAny}, wait entry & \sig{t\_crc} (CAN from a node model and chip to chip) \\
 SYNC source, \sig{shiftEdge} & \sig{t\_spi} (target), \sig{t\_ps2}, \sig{t\_i2c\_target} \\
 Generated clock, stretching, I\textsuperscript{2}C conditions, \sig{T\_READ} & \sig{t\_i2c}, \sig{t\_spi} (controller), cocotb SPI and I\textsuperscript{2}C loopbacks \\
