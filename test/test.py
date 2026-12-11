@@ -10,7 +10,7 @@
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, RisingEdge
+from cocotb.triggers import ClockCycles, RisingEdge, Timer
 
 INS_R = 8
 RX_PIN = 3  # ui_in[3]: instructions to the chip (Tiny Tapeout UART RX)
@@ -166,19 +166,23 @@ class QspiLink(Link):
                 self.got[e[1]].append((e[2], e[3]))
         self.need = self.decoder.head
 
-    async def transaction(self, out):
-        """One CS_n-low transaction: send the bytes in out, return the bytes read back."""
+    async def transaction(self, out, flow=None):
+        """One CS_n-low transaction: send the bytes in out, return the bytes read back. flow[i] marks the first byte of a
+        DATA instruction: SCK is held low before it while that channel's HOST_FULL (uo_out[4] A, [5] B) is high."""
         while self.lock:
             await RisingEdge(self.dut.clk)
         self.lock = True
         back = []
         self.pins(0, 0, 0)
         await ClockCycles(self.dut.clk, 6)
-        for b in out:
+        for i, b in enumerate(out):
             hi = 0
             for k, nib in enumerate(((b >> 4) & 15, b & 15)):
                 self.pins(0, 0, nib)
                 await ClockCycles(self.dut.clk, Q_HALF)
+                if k == 0 and flow and flow[i]:
+                    while (int(self.dut.uo_out.value) >> (5 if (b >> 3) & 1 else 4)) & 1:
+                        await RisingEdge(self.dut.clk)
                 o = int(self.dut.uo_out.value) & 15
                 self.pins(1, 0, nib)
                 await ClockCycles(self.dut.clk, Q_HALF)
@@ -198,6 +202,19 @@ class QspiLink(Link):
     async def send(self, program):
         for i in range(0, len(program), 16):
             await self.transaction(program[i:i + 16])
+        await ClockCycles(self.dut.clk, 8)
+
+    async def send_flow(self, program):
+        """Send whole instructions, up to 16 bytes per transaction, honouring HOST_FULL before each DATA."""
+        out, flow = [], []
+        for ins in ph.split_instructions(program):
+            if len(out) + len(ins) > 16:
+                await self.transaction(out, flow)
+                out, flow = [], []
+            flow += [ph.is_data_instruction(ins[0])] + [False] * (len(ins) - 1)
+            out += ins
+        if out:
+            await self.transaction(out, flow)
         await ClockCycles(self.dut.clk, 8)
 
     async def monitor(self):
@@ -432,3 +449,93 @@ async def test_qspi_cut_short(dut):
     assert first_hi == 0xC, f"the event message starts 0xC0, read high nibble {first_hi:X}"
     await link.quiet()
     assert link.events and (link.events[0] & 2), f"the cut-short message must be resent whole, got events {link.events}"
+
+
+def manchester_decode(samples, clk_ns=20.0, bit_ns=100.0):
+    """Software 10BASE-T receiver: levels sampled every clock -> frame bytes after the SFD (None if no SFD)."""
+    edges = [(i * clk_ns, v) for i, (p, v) in enumerate(zip([0] + samples, samples)) if v != p]
+    if not edges:
+        return None
+    bits, tm = [edges[0][1]], edges[0][0]
+    for t, v in edges[1:]:
+        dt = t - tm
+        if dt < 0.75 * bit_ns:
+            continue  # a boundary edge
+        if dt > 1.25 * bit_ns:
+            break     # TP_IDL
+        bits.append(v)
+        tm = t
+    for i in range(8, len(bits) + 1):
+        if sum(b << k for k, b in enumerate(bits[i - 8:i])) == 0xD5:
+            rest = bits[i:]
+            return [sum(b << k for k, b in enumerate(rest[j:j + 8])) for j in range(0, len(rest) - 7, 8)]
+    return None
+
+
+async def manchester_sender(dut, pin, wire, jitter_ns=5):
+    """Drives a 10BASE-T frame (preamble, SFD, frame) on ext_in[pin], each edge moved by up to +-jitter_ns, then TP_IDL."""
+    import random
+    rnd = random.Random(3)
+
+    def level(v):
+        e = int(dut.ext_in.value)
+        dut.ext_in.value = (e | (1 << pin)) if v else (e & ~(1 << pin))
+
+    t_last = 0.0
+    events = []
+    for i, byte in enumerate(wire):
+        for k in range(8):
+            b = (byte >> k) & 1
+            s = (i * 8 + k) * 100.0
+            events.append((s + rnd.uniform(-jitter_ns, jitter_ns), 1 - b))
+            events.append((s + 50 + rnd.uniform(-jitter_ns, jitter_ns), b))
+    end = len(wire) * 800.0
+    events += [(end + 10, 1), (end + 260, 0)]
+    for t, v in events:
+        t = round(max(t, t_last + 1), 0)
+        await Timer(int(t - t_last), unit="ns")
+        t_last = t
+        level(v)
+
+
+@cocotb.test()
+async def test_ethernet_arp_reply(dut):
+    """v0.7.5: an ARP request arrives on uio[6] (chain B decodes it); the host builds the reply with the host library and
+    chain A sends it as 10BASE-T on uio[0] (complement on its pair pin). The reply is decoded in software and checked."""
+    link = await power_on_qspi(dut)
+    dut.ext_in.value = int(dut.ext_in.value) & ~(1 << 6)
+    my_mac, my_ip = [0x02, 0x50, 0x72, 0x6F, 0x45, 0x6D], [192, 168, 1, 50]
+    pc_mac, pc_ip = [0x00, 0x1B, 0x21, 0x3A, 0x4F, 0x5C], [192, 168, 1, 10]
+    await link.send(ph.eth_rx_setup(1, pin=6))
+    await link.send(ph.eth_tx_setup(0, pin=0))
+    request = ph.eth_fcs([0xFF] * 6 + pc_mac + [0x08, 0x06, 0x00, 0x01, 0x08, 0x00, 0x06, 0x04, 0x00, 0x01]
+                         + pc_mac + pc_ip + [0] * 6 + my_ip)
+    await manchester_sender(dut, 6, [0x55] * 7 + [0xD5] + request)
+    await ClockCycles(dut.clk, 200)
+    await link.quiet()
+    got = [v for (n, v) in link.got[1] if n == 8]
+    dut._log.info(f"chain B read {len(got)} bytes, status {link.status[1]}")
+    assert got == request and ph.eth_fcs_ok(got), "the ARP request must arrive whole with a good FCS"
+    assert link.status[1] == [1], f"chain B status {link.status[1]}"
+    reply = ph.arp_reply(got, my_mac, my_ip)
+    assert reply is not None and len(reply) == 64
+    samples = []
+
+    async def capture():
+        while True:
+            await RisingEdge(dut.clk)
+            oe, o = int(dut.uio_oe.value), int(dut.uio_out.value)
+            samples.append(o & 1 if oe & 1 else 0)
+
+    cap = cocotb.start_soon(capture())
+    first, rest = ph.eth_tx_frame(0, reply)
+    await link.send_flow(first)
+    await link.send_flow(rest)
+    await ClockCycles(dut.clk, 3200)
+    await link.quiet()
+    cap.cancel()
+    decoded = manchester_decode(samples)
+    dut._log.info(f"reply decoded from uio[0]: {len(decoded or [])} bytes, status A {link.status[0]}")
+    assert decoded == reply, "the reply on uio[0] must decode to the frame the host built"
+    assert ph.eth_fcs_ok(decoded) and decoded[21] == 2 and decoded[0:6] == pc_mac and decoded[22:28] == my_mac
+    assert link.status[0] == [1], f"chain A status {link.status[0]}"

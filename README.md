@@ -22,7 +22,7 @@ JTAG was never designed in: it was added after the RTL was frozen, from existing
 | PC and consumer | **USB low speed** (receive and transmit, CRC-5/CRC-16, handshake), **PS/2**, RC5 infrared, MIDI |
 | Automotive | **CAN** (bit stuffing, arbitration, CRC-15, acknowledge), CAN 2.0B / NMEA 2000, LIN, K-Line |
 | Industrial | RS-232/422/485, Modbus RTU, PROFIBUS DP, SDI-12 |
-| Networking and line codes | **10BASE-T** Ethernet receive, **Manchester** transmit |
+| Networking and line codes | **10BASE-T** Ethernet receive and transmit (transmit from v0.7.5, quad-SPI link), **Manchester** |
 | Lighting, stage and marine | DMX512, DALI, NMEA 0183 |
 
 ![Architecture](docs/images/protocol_emulator_architecture.png)
@@ -45,10 +45,10 @@ JTAG was never designed in: it was added after the RTL was frozen, from existing
 | Reacting on chip | `BRANCH` rules change a frame's direction, or abort it, from a field just received or from the line not reading back what the chip drove |
 | CRC and reply on chip | Any CRC of 1 to 16 bits, checked on receive or appended on transmit; a fixed reply (USB ACK, CAN ACK slot) sent a set number of bits after a good or bad frame |
 | Long packets | `DATA` streams while a frame runs; fixed-timing lines report an underrun if the data runs out |
-| Logic | v0.7.4 layout: 26,699 cells after synthesis, 36,242 after place and route (49.7 % of the 8 × 4 core area) |
+| Logic | v0.7.4 layout (v0.7.5 changes the end of packet in the line codec; the `gds` workflow must be rerun): 26,699 cells after synthesis, 36,242 after place and route (49.7 % of the 8 × 4 core area) |
 | Timing | v0.7.4 layout: met after routing at all three corners on CMOS5L, 4.94 ns setup slack at 1.08 V, 125 °C (up to 66 MHz); Tiny Tapeout precheck passed |
-| Verification | 17 blocks proven with SymbiYosys (FIFOs also at the chip's own depths), mutation score 91.6 % (quad-SPI target: 115 of 115 behaviour-changing faults killed), Lean 4 proofs, 39 pin-level test groups run on both host links, gate-level tests |
-| Instruction set | ISA v0.7.4 (v0.7.2 instructions, deeper buffers, quad-SPI host link), see [docs/protocol_emulator_isa.pdf](docs/protocol_emulator_isa.pdf) |
+| Verification | 17 blocks proven with SymbiYosys (FIFOs also at the chip's own depths), mutation score 91.6 % (quad-SPI target: 115 of 115 behaviour-changing faults killed), Lean 4 proofs, 39 pin-level test groups run on both host links plus 10BASE-T transmit over quad SPI, gate-level tests |
+| Instruction set | ISA v0.7.5 (v0.7.2 instructions, deeper buffers, quad-SPI host link, 10BASE-T transmit), see [docs/protocol_emulator_isa.pdf](docs/protocol_emulator_isa.pdf) |
 
 ## How it works
 
@@ -111,6 +111,44 @@ import proem_host as ph
 first, rest = ph.uart_tx(0, 115200, b"A0000")   # instruction bytes to send to ui[3]
 ```
 
+### Example: answering an ARP request over 10BASE-T (v0.7.5)
+
+A PC on the same network asks "who has 192.168.1.50?"; ProEm receives the request on one pin, the host
+builds the reply, and ProEm sends it as 10BASE-T on another. This exact exchange runs in
+`sim/t_ethernet_tx.cpp` and, through the Tiny Tapeout pins with these library calls, in `test/test.py`.
+
+* **Link.** Quad SPI. A frame byte takes 40 clocks on the line and a `DATA` entry 24 on the link,
+  so the host can keep ahead; on the UART pins it cannot. The host has to sustain one `DATA` every
+  0.8 µs once the 32-entry FIFO has drained, so on an RP2040 the bytes go to the PIO by DMA or from
+  C; the MicroPython loop in [host/qspi_rp2040.py](host/qspi_rp2040.py) is too slow for a frame.
+* **Wiring.** Transmit on channel A: `uio[0]` is TD+ and its pair pin `uio[1]` is TD−, through a
+  line driver and the magnetics of an RJ45 jack. Receive on `uio[6]`: RD+ and RD− through the
+  magnetics into a differential receiver (an RS-422 receiver or a comparator).
+* **Link pulses.** A network card shows no link without a 100 ns pulse at least every 16 ms
+  between frames; `ph.eth_link_pulse()` sends one. Reload `ph.eth_tx_setup()` after it.
+* **FCS.** The host computes and checks the CRC-32 (ProEm's CRC unit is at most 16 bits wide).
+
+```python
+import proem_host as ph
+MY_MAC, MY_IP = [0x02, 0x50, 0x72, 0x6F, 0x45, 0x6D], [192, 168, 1, 50]
+
+link.send(ph.eth_rx_setup(1, pin=6))     # chain B: wait for the SFD, read each frame to TP_IDL, forever
+link.send(ph.eth_tx_setup(0, pin=0))     # chain A: Manchester on uio[0], complement on uio[1], 7-byte preamble
+frame = read_frame(link, channel=1)      # the 8-bit entries chain B returns, up to its status byte
+if ph.eth_fcs_ok(frame):
+    reply = ph.arp_reply(frame, MY_MAC, MY_IP)   # None unless it is an ARP request for MY_IP
+    if reply:
+        first, rest = ph.eth_tx_frame(0, reply)  # MAIN + the SFD and first 19 bytes + RUN WRITE, then the rest
+        link.send(first)
+        link.send(rest)                          # HOST_FULL checked before each DATA
+```
+
+`eth_rx_setup` names the pin in `LINE`, `CLOCK`, `START`, `MAIN` and `END`; each has its own pin
+field, and a receive program that leaves one at 0 waits on the wrong pin. The 64-byte reply is on
+the line for 58 µs (72 bytes with the preamble and SFD, 40 clocks each, then TP_IDL). The transmitted signal is
+described under [Status and limits](#status-and-limits); it has not yet been tried against a real
+network card.
+
 New to the toolchain? [docs/toolchain_guide.pdf](docs/toolchain_guide.pdf) explains YAML, the C++
 tests, cocotb, lint, coverage, sigrok, formal proofs, the ASIC flow, timing and Tiny Tapeout from
 the start. [docs/README.md](docs/README.md) lists every document.
@@ -143,11 +181,10 @@ model that drives SWDIO push-pull and fails the test on any turnaround clash). B
   enough for IDCODE, boundary-scan sampling and ARM's JTAG-DP (all ones selects the harmless
   RDBUFF read); writes are separate scans. A fix would be a second output stream on chain A's pair
   pin, so TMS and TDI come from one chain.
-* **10BASE-T transmit at 50 MHz.** A Manchester bit needs a transition halfway through, and a
-  10 Mb/s bit is 5 clocks at 50 MHz, so the halfway point falls between clocks. Transmit works with
-  an even number of clocks per bit (a 40 or 60 MHz clock), but receive needs at least 5 and the
-  layout is signed off at 50 MHz only. The host also cannot feed a full Ethernet frame at 10 Mb/s
-  through the instruction link. Receive is supported; transmit is not claimed.
+* **10BASE-T transmit needs the quad-SPI link and a fast host.** Transmit works at 50 MHz from
+  v0.7.5 (see the [ARP example](#example-answering-an-arp-request-over-10base-t-v075)), but only on
+  the quad-SPI link, with the host streaming one `DATA` every 0.8 µs, the FCS computed by the host,
+  and link pulses sent by the host. It has been tested against models only, not a network card.
 * **Frames with more than six fixed fields before the payload, or more than two decisions per
   frame.** These are limits of the block counts (six headers, two `BRANCH` rules); longer
   structures are split across frames by the host.
@@ -379,6 +416,7 @@ all of it over quad SPI.
 | `t_swd` | full SWD host against an ADIv5 debug-port model: JTAG-to-SWD switch, line reset, DPIDR, ABORT, CTRL/STAT power-up handshake, WAIT, FAULT, bad write parity, no response before DPIDR, no turnaround clash; SWCLK 100 kHz to 6.25 MHz |
 | `t_jtag` | JTAG host on both chains against an IEEE 1149.1 TAP model: reset, IDCODE, IR scan, 32-bit DR write and read-back, BYPASS; TCK 250 kHz to 6.25 MHz |
 | `t_qspi` | Quad-SPI host link (v0.7.4): LINK_SEL strap, idle link reads only `0x00`, 10BASE-T frames up to 1,518 bytes returned whole, CS_n raised part-way through bytes at random with SCK jitter, HOST_FULL flow control streaming 64 bytes through the 32-entry FIFO; SCK at clk/6, /8, /16 and /40 |
+| `t_ethernet_tx` | 10BASE-T transmit at 50 MHz over quad SPI (v0.7.5): frames of 64 to 1,518 bytes read back by the other chain and by a software receiver at 0 and ±100 ppm, bit and edge timing (jitter at 8.0 and 8.5 bit times), the complement on the pair pin, TP_IDL, a link pulse between frames, and an ARP request on `uio[6]` answered with a reply built by the host |
 
 ## Formal proofs
 
@@ -428,18 +466,32 @@ bash scripts/docs.sh                     # rebuilds every PDF in docs/ (needs pd
 
 ## Status and limits
 
-All tests, on both host links, and all seventeen formal proofs pass on v0.7.4, and v0.7.4 places,
+All tests, on both host links, and all seventeen formal proofs pass on v0.7.5. v0.7.4 places,
 routes and meets timing at every corner on 8 × 4 Tiny Tapeout tiles on the CMOS5L template, with
-DRC and LVS clean and the Tiny Tapeout precheck passed. Known limits
+DRC and LVS clean and the Tiny Tapeout precheck passed; v0.7.5 adds 49 cells to the line codec's
+end of packet and needs the `gds` workflow run again. Known limits
 are listed in [Adding a protocol after fabrication](#adding-a-protocol-after-fabrication) and the
 design reference; the main ones are the return link bandwidth on the UART pins (10BASE-T frames
-longer than about 120 bytes overflow, and say so; the quad-SPI link returns them whole), 10BASE-T transmit (not possible at 50 MHz), JTAG scans that need
+longer than about 120 bytes overflow, and say so; the quad-SPI link returns them whole), 10BASE-T transmit only over quad SPI and not yet tried on a network card, JTAG scans that need
 TDI and TDO in the same pass, and the instruction link rate when feeding fast fixed-timing lines. Every block has a formal proof except the integration of the frame
 chain, the channel and the chip core, and the line codec's data path (apart from where an NRZ line
 is sampled, proven from v0.7.4); those are covered by
 simulation and sigrok (see the verification report). The `gds` workflow, its precheck (with the
 full KLayout DRC) passed for v0.7.4, and the gate-level test passed on GitHub for v0.7.2. Still to
 do: a test on real hardware (including the quad-SPI link from the RP2040).
+
+**The 10BASE-T transmit signal (v0.7.5).** A 10 Mb/s bit is 5 clocks at 50 MHz, so each bit's first
+half is 2 clocks (40 ns) and its second half 3 (60 ns); every bit boundary is on time. Measured on
+the transmitted frames in `t_ethernet_tx`: edges a whole number of bit times apart are exact, and
+edges 8.5 bit times apart are within ±10 ns. A transmitter conformance test allows ±11 ns through
+the twisted-pair model and ±20 ns into 100 Ω, and a receiver must accept ±13.5 ns (UNH-IOL
+10BASE-T MAU test suite, tests 14.1.10, 14.1.11 and 14.2.2, citing IEEE 802.3 14.3.1.2.3 and
+14.3.1.3.1). That leaves 1 ns of the ±11 ns for the line driver and the cable. Alternating the
+split (2 then 3 clocks, then 3 then 2) was tried on paper and rejected: it makes edges 8.0 bit times
+apart ±20 ns off. After the last bit the line goes high at the end of the bit cell and stays high
+for TP_IDL, 320 ns after a final 0 and 380 ns after a final 1 (802.3: 250 to 450 ns). A software
+receiver whose clock is 100 ppm off either way decodes every frame, and ProEm's own receiver on
+the other chain reads them back. Whenever both are driven, the pair pin carries the complement of the data pin.
 
 ## Licence
 

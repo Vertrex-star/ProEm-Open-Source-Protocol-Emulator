@@ -28,12 +28,12 @@
 \pagestyle{fancy}
 \fancyhf{}
 \lhead{\small Paul Vincent Bezzina \textbar{} ProEm - Open Source Protocol Emulator}
-\rhead{\small Design reference v1.3}
+\rhead{\small Design reference v1.4}
 \cfoot{\small\thepage}
 
 \title{ProEm: Protocol Emulator ASIC\\\large Design Reference}
 \author{Paul Vincent Bezzina}
-\date{4 December 2026}
+\date{11 December 2026}
 
 \begin{document}
 \maketitle
@@ -43,13 +43,13 @@
 \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X@{}}
 \toprule
 Process & IHP SG13CMOS5L 130\,nm, through Tiny Tapeout (8 $\times$ 4 tiles) \\
-System clock & 50\,MHz (10BASE-T transmit needs 40 or 60\,MHz) \\
+System clock & 50\,MHz \\
 Channels & 2 independent protocol channels, A and B \\
 Host link & UART in (auto-baud), UART out (rate set by \sig{LINK}); or, chosen by a strap at reset (v0.7.4), quad SPI: 4 bits in and 4 out per SCK cycle, SCK up to clk/6 \\
-Standards verified & UART, SPI (controller in all four modes, and target), I\textsuperscript{2}C (controller and target), PS/2, 10BASE-T receive, Manchester transmit, USB low speed receive and transmit with CRC and handshake, SWD-style acknowledge handling, CAN with bit stuffing, arbitration, CRC-15 and acknowledge, and 16 more in the \emph{Standards Programming Guide} (RS-485 to RC5 infrared) \\
-Logic & 26,699 cells after synthesis, 36,242 after place and route (49.7\,\% of the core), v0.7.4 \\
+Standards verified & UART, SPI (controller in all four modes, and target), I\textsuperscript{2}C (controller and target), PS/2, 10BASE-T receive and transmit (v0.7.5), Manchester transmit, USB low speed receive and transmit with CRC and handshake, SWD-style acknowledge handling, CAN with bit stuffing, arbitration, CRC-15 and acknowledge, and 16 more in the \emph{Standards Programming Guide} (RS-485 to RC5 infrared) \\
+Logic & 26,699 cells after synthesis, 36,242 after place and route (49.7\,\% of the core), v0.7.4 layout; v0.7.5 changes the end of packet in the line codec and must be laid out again \\
 Timing & met at all three corners after routing; 4.94\,ns setup slack at 1.08\,V, 125\,$^\circ$C (66\,MHz); Tiny Tapeout precheck passed \\
-Instruction set & ISA v0.7.4 (separate document: \emph{ProEm Instruction Set}) \\
+Instruction set & ISA v0.7.5 (separate document: \emph{ProEm Instruction Set}) \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -172,7 +172,7 @@ The codec sits between the pins and the frame chain. \sig{CLOCK} chooses the tic
 
 \paragraph{Decoder.} NRZ takes the mid-bit sample. NRZI compares it with the previous one (same = 1). The NRZI pair code reads J/K from D+ and D$-$ and gives no bits during SE0 or SE1. Manchester decodes on the mid-bit edges: the new level is the bit, and edges within $\frac34$ of a bit after an accepted edge are ignored, which skips the boundary edges between equal bits. An unstuffer drops the bit after $n$ equal bits; a stuffed bit with the wrong value aborts the frame with a line error.
 
-\paragraph{Encoder.} It holds one entry from the dispatcher and sends it bit 0 first (the chain has already reversed MSB-first fields). It encodes NRZ, NRZI starting from J, or Manchester, inserts a stuff bit after $n$ equal bits, and continues seamlessly into the next entry. In I\textsuperscript{2}C mode it sends START before a transaction, repeated START for a length-0 entry, and STOP at the frame mark. With end of packet on, the frame mark produces two bit times of SE0 and one of J on a pair, or two bit times high on a single line. \sig{tx\_done} after each entry lets the chain know the line is free.
+\paragraph{Encoder.} It holds one entry from the dispatcher and sends it bit 0 first (the chain has already reversed MSB-first fields). It encodes NRZ, NRZI starting from J, or Manchester, inserts a stuff bit after $n$ equal bits, and continues seamlessly into the next entry. In I\textsuperscript{2}C mode it sends START before a transaction, repeated START for a length-0 entry, and STOP at the frame mark. With end of packet on, the frame mark produces two bit times of SE0 and one of J on a pair, or the line high on a single line: two bit times, or three on a Manchester line, starting at the end of the last bit (10BASE-T's TP\_IDL, v0.7.5). \sig{tx\_done} after each entry lets the chain know the line is free.
 
 \begin{figure}[h]
 \centering
@@ -310,7 +310,7 @@ E0 00 04   A0 60 00   B0 C0 40 00 05   10 08 00 D5
 \end{lstlisting}
 
 
-\paragraph{Manchester transmit (6 clocks per bit, a 60\,MHz clock for 10\,Mb/s).} The preamble comes from START and six write headers; MAIN sends up to 8 \sig{DATA} bytes (SFD first); end of packet holds the line high for two bit times.
+\paragraph{Manchester transmit (6 clocks per bit).} The preamble comes from START and six write headers; MAIN sends up to 8 \sig{DATA} bytes (SFD first); end of packet holds the line high for three bit times. 10BASE-T at 50\,MHz uses 5 clocks per bit and the quad-SPI link to feed it; the ISA document gives the full program and an ARP reply.
 \begin{lstlisting}
 A0 60 00   B0 C0 00 00 06   D0 48   10 88 00 55
 21 88 00 55   22 88 00 55   23 88 00 55   24 88 00 55   25 88 00 55   26 88 00 55
@@ -370,6 +370,7 @@ Test & What it checks & Result \\
 \sig{t\_ps2} & Four keys with parity and stop bits at two clock rates & Pass \\
 \sig{t\_ethernet} & Manchester line timed in nanoseconds with $\pm$3\,ns jitter and random phase at 50 and 60\,MHz; all broadcast frames intact and CRC checked, other addresses rejected; a 64-byte frame reported as overflow & Pass \\
 \sig{t\_manchester} & Manchester transmit at 6 and 10 clocks per bit, decoded by the other channel; end-of-frame idle and release & Pass \\
+\sig{t\_ethernet\_tx} & v0.7.5, over quad SPI: 10BASE-T transmit at 5 clocks per bit, frames of 64 to 1,518 bytes read back by the other channel and by a software receiver with its clock at 0 and $\pm$100\,ppm; bit and edge timing, edges 8.0 and 8.5 bit times apart within $\pm$10\,ns, the complement on the pair pin, TP\_IDL of 320 and 380\,ns; a link pulse between frames; an ARP request on pin 6 answered with a reply built by the host & Pass \\
 \sig{t\_usb} & Receive with stuffing at 33.33 clocks per bit; SE1 and missing stuff bit abort with line error; transmit decoded by a model, end of packet SE0 SE0 J then released; channel B transmit looped into channel A receive & Pass \\
 \sig{t\_random} & 1,800 random programs (6 seeds $\times$ 150, both bit orders): 0--6 headers, fields of 1--8 bits, capture on and off, random data, mismatches, splits across frames & Pass \\
 \sig{t\_i2c\_target} & Chip as I\textsuperscript{2}C target at 0x42 against a controller model: write of two bytes, read of two bytes (branch to write, controller NACK), wrong address (no ACK, abort), register write then repeated START and read; SCL at 417\,kHz and 1\,MHz & Pass \\
@@ -534,7 +535,7 @@ The UART link is on the Tiny Tapeout UART pins, \sig{ui[3]} and \sig{uo[4]}, whi
 \item \textbf{Return link bandwidth.} Two bytes per host entry. On the UART link at 4 clocks per bit the link keeps up with USB low speed and the clocked standards. Long 10BASE-T frames arrive faster: with the 64-entry buffer of v0.7.3 a frame comes back whole up to about 120 bytes (32 with 16 entries), and a longer one is received but overflows and is reported with the overflow flag; a full-size 1,518-byte frame keeps 53\,\% of its bytes. The quad-SPI link of v0.7.4 returns an entry every 24 clocks at SCK = clk/6 and keeps up with 10BASE-T: a 1,518-byte frame comes back whole with SCK at clk/8 or faster.
 \item \textbf{Feeding fixed-timing lines.} \sig{DATA} streams during a frame, so packet length is no longer limited by the host FIFO, but each entry costs 140 clocks on the UART instruction link at 7 clocks per bit. UART transmit keeps up to about 1.2\,Mbaud; faster fixed-timing lines must be preloaded (32 entries from v0.7.3, 8 before) or end with an underrun. On the quad-SPI link an entry costs 24 clocks, about 16\,Mbit/s of payload at 50\,MHz.
 \item \textbf{Head-of-line blocking.} A host entry waiting for the return link holds up the wire entries behind it. I\textsuperscript{2}C just stretches SCL; a timed transmit would pause. The appended CRC and the reply are exempt.
-\item \textbf{Manchester limits, and no 10BASE-T transmit.} Receive needs at least 5 clocks per bit (50\,MHz for 10BASE-T); transmit needs an even divider, because the mid-bit transition must fall on a clock edge, and a 10\,Mb/s bit is 5 clocks at 50\,MHz. So 10BASE-T transmit is not supported at the 50\,MHz the layout is signed off for: it would need a 40\,MHz clock (which breaks receive) or 60\,MHz, and a host that can feed 10\,Mb/s through the instruction link, which the quad-SPI link of v0.7.4 can (about 16\,Mbit/s of payload at 50\,MHz, 19 at 60\,MHz), though this has not been tested. The routed design's slowest path, 16.2\,ns at the slow corner, also fits a 60\,MHz clock (16.7\,ns), but the flow was only run at 50\,MHz.
+\item \textbf{Manchester limits, and 10BASE-T transmit.} Receive needs at least 5 clocks per bit (50\,MHz for 10BASE-T). Transmit splits an odd bit into a shorter and a longer half; at 5 clocks per bit that is 40 and 60\,ns, which keeps edges within 10\,ns of where they should be, inside the $\pm$11\,ns a 10BASE-T transmitter conformance test allows (v0.7.5; this document said until v0.7.4 that transmit needed an even divider, which was too cautious). Transmit needs the quad-SPI link and a host that sends one \sig{DATA} every 0.8\,\textmu s once the preload has gone, computes the CRC-32 and sends the link pulses. It has not been tried with a network card.
 \item \textbf{JTAG with TDI and TDO in one scan.} JTAG runs on both chains (TMS and TCK from chain A, TDI or TDO on chain B), so a scan either sends TDI or captures TDO with TDI held at 1. Both together need a third stream; a second output stream on chain A's pair pin would provide it.
 \item \textbf{Not supported yet.} Clock stretching as an I\textsuperscript{2}C target; a \emph{loop} action for \sig{BRANCH} (repeat a block without the host); a CRC over Manchester lines with a reply gap (the gap needs a non-Manchester timed line).
 \item \textbf{I\textsuperscript{2}C target speed.} Tested up to 1\,MHz SCL. Faster, the ACK after a repeated START can be late, because the previous frame's status entry must first reach the return link (head-of-line blocking).

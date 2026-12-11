@@ -15,7 +15,7 @@ RTL=$(grep -v '^//' src/files.f | tr '\n' ' ')
 YOSYS=${YOSYS:-$(command -v yosys || command -v yowasp-yosys)}
 SIMYOSYS=${SIMYOSYS:-$(command -v yowasp-yosys || echo $YOSYS)}
 RT=${CXXRTL_RUNTIME:-$(python3 -c "import yowasp_yosys,os;print(os.path.join(os.path.dirname(yowasp_yosys.__file__),'share/include/backends/cxxrtl/runtime'))" 2>/dev/null || echo "$($YOSYS-config --datdir)/include/backends/cxxrtl/runtime")}
-TESTS="t_control t_uart t_spi t_i2c t_ps2 t_ethernet t_manchester t_usb t_random t_i2c_target t_branch t_stream t_random_branch t_crc t_standards t_modes t_swd t_jtag t_qspi"
+TESTS="t_control t_uart t_spi t_i2c t_ps2 t_ethernet t_manchester t_usb t_random t_i2c_target t_branch t_stream t_random_branch t_crc t_standards t_modes t_swd t_jtag t_qspi t_ethernet_tx"
 mkdir -p build
 $SIMYOSYS -q -p "read_verilog -sv $RTL; hierarchy -check -top protocol_emulator; proc; flatten; memory -nomap; opt; write_cxxrtl build/emu_sim.h" 2>&1 | grep -v "Replacing memory\|feedback" || true
 for t in $TESTS; do g++ -std=c++14 -O2 -I"$RT" -Ibuild sim/$t.cpp -o build/$t; done
@@ -57,6 +57,8 @@ echo "== JTAG host on both chains: reset, IDCODE, IR and DR scans, read-back, BY
 for h in 4 5 25 100; do ./build/t_jtag $h; done
 echo "== quad-SPI host link: strap, idle fill, 10BASE-T frames to 1518 bytes, CS_n cut short, SCK jitter, HOST_FULL flow control (SCK clk/6, /8, /16, /40)"
 for h in 3 4 8 20; do ./build/t_qspi $h; done
+echo "== 10BASE-T transmit at 50 MHz over quad SPI: 64 to 1518-byte frames, jitter, TP_IDL, link pulse, ARP request and reply"
+./build/t_ethernet_tx
 echo "== over quad SPI: control, SPI, 10BASE-T, CRC, streaming, 16 standards, SWD, JTAG, random programs"
 export PROEM_LINK=qspi
 ./build/t_control 16; ./build/t_spi 6; ./build/t_ethernet 50; ./build/t_crc 60; ./build/t_stream; ./build/t_standards
