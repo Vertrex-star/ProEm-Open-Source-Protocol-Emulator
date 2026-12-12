@@ -42,7 +42,7 @@ JTAG was never designed in: it was added after the RTL was frozen, from existing
 |Name                        | Affiliation               | E-mail                |
 |-----------------------------|---------------------------|-----------------------|
 | [Paul Vincent Bezzina](https://github.com/Vertrex-star) (lead)    | University College London | zceepvb@ucl.ac.uk     |
-| [Jeffery Chan](https://github.com/classikCherryWood) (co-autho of Jupytr Notebook)  | University of Bristol     | qf26282@bristol.ac.uk |
+| [Jeffery Chan](https://github.com/classikCherryWood) (co-author of Jupytr Notebook)  | University of Bristol     | qf26282@bristol.ac.uk |
 | [Junzhe Chen](https://github.com/Junzhe-Chen) (advisor)           | University of Bristol     | gm25424@bristol.ac.uk |
 
 ## At a glance
