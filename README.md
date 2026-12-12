@@ -45,8 +45,8 @@ JTAG was never designed in: it was added after the RTL was frozen, from existing
 | Reacting on chip | `BRANCH` rules change a frame's direction, or abort it, from a field just received or from the line not reading back what the chip drove |
 | CRC and reply on chip | Any CRC of 1 to 16 bits, checked on receive or appended on transmit; a fixed reply (USB ACK, CAN ACK slot) sent a set number of bits after a good or bad frame |
 | Long packets | `DATA` streams while a frame runs; fixed-timing lines report an underrun if the data runs out |
-| Logic | v0.7.4 layout (v0.7.5 changes the end of packet in the line codec; the `gds` workflow must be rerun): 26,699 cells after synthesis, 36,242 after place and route (49.7 % of the 8 × 4 core area) |
-| Timing | v0.7.4 layout: met after routing at all three corners on CMOS5L, 4.94 ns setup slack at 1.08 V, 125 °C (up to 66 MHz); Tiny Tapeout precheck passed |
+| Logic | v0.7.5 layout: 26,926 cells after synthesis, 36,629 after place and route (50.1 % of the 8 × 4 core area) |
+| Timing | v0.7.5 layout: met after routing at all three corners on CMOS5L, 3.91 ns setup slack at 1.08 V, 125 °C (up to 62 MHz); gate-level tests 9 of 9 on the routed netlist |
 | Verification | 17 blocks proven with SymbiYosys (FIFOs also at the chip's own depths), mutation score 91.6 % (quad-SPI target: 115 of 115 behaviour-changing faults killed), Lean 4 proofs, 39 pin-level test groups run on both host links plus 10BASE-T transmit over quad SPI, gate-level tests |
 | Instruction set | ISA v0.7.5 (v0.7.2 instructions, deeper buffers, quad-SPI host link, 10BASE-T transmit), see [docs/protocol_emulator_isa.pdf](docs/protocol_emulator_isa.pdf) |
 
@@ -296,24 +296,26 @@ lines (I2C, USB) work on a single pad. A channel only drives its pads when `OUT`
 The GDS file, pictures of the layout and a summary of space, power and performance are in [gds/](gds/README.md).
 
 From v0.7.2 the project uses **8 × 4 tiles** (1724.16 × 710.64 µm, set in `info.yaml`). The
-current layout is v0.7.4, built by the `gds` workflow on 5 December 2026 (commit `9baffac`) with the
+current layout is v0.7.5, built by the `gds` workflow on 11 December 2026 (commit `fd85e61`) with the
 Tiny Tapeout CMOS5L flow; the GDS, LEF and pictures are in [gds/](gds/README.md).
 
-| | 8 × 4, v0.7.4 (5 December) | 8 × 4, v0.7.2 (27 November) | 6 × 4, v0.7.1 (14 October) |
-| --- | --- | --- | --- |
-| Die | 1724.16 × 710.64 µm (1,225,260 µm²) | same | 1289.28 × 710.64 µm (916,214 µm²) |
-| Cells after synthesis | 26,699 (the flow's count) | 19,417 | 18,969 (a separate count, not like for like) |
-| Cells after place and route | 36,242, not counting fill | 26,069 | 25,612 |
-| Utilisation | 49.7 % | 32.4 % | 43 % |
-| Setup slack at 50 MHz | 10.4 ns typical, 4.94 ns slow, 12.6 ns fast | 10.4, 4.76, 12.9 ns | 9.8, 3.8, 12.4 ns |
-| Hold slack | 0.27 ns typical, 0.59 ns slow, 0.06 ns fast | 0.26, 0.59, 0.07 ns | 0.29, 0.61, 0.10 ns |
-| Power at 50 MHz | 20.5 mW typical | 10.5 mW | 10.2 mW |
-| Routing | 0 DRC and antenna violations, 1.39 m of wire | 0 violations, 1.01 m | 0 violations, 1.15 m |
-| Sign-off | Magic DRC 0 errors, LVS clean, precheck passed | Magic DRC 0 errors, LVS clean, gate-level tests pass | same |
+| | 8 × 4, v0.7.5 (11 December) | 8 × 4, v0.7.4 (5 December) | 8 × 4, v0.7.2 (27 November) | 6 × 4, v0.7.1 (14 October) |
+| --- | --- | --- | --- | --- |
+| Die | 1724.16 × 710.64 µm (1,225,260 µm²) | same | same | 1289.28 × 710.64 µm (916,214 µm²) |
+| Cells after synthesis | 26,926 (the flow's count) | 26,699 | 19,417 | 18,969 (a separate count, not like for like) |
+| Cells after place and route | 36,629, not counting fill | 36,242 | 26,069 | 25,612 |
+| Utilisation | 50.1 % | 49.7 % | 32.4 % | 43 % |
+| Setup slack at 50 MHz | 9.88 ns typical, 3.91 ns slow, 12.5 ns fast | 10.4, 4.94, 12.6 ns | 10.4, 4.76, 12.9 ns | 9.8, 3.8, 12.4 ns |
+| Hold slack | 0.29 ns typical, 0.60 ns slow, 0.08 ns fast | 0.27, 0.59, 0.06 ns | 0.26, 0.59, 0.07 ns | 0.29, 0.61, 0.10 ns |
+| Power at 50 MHz | 20.4 mW typical | 20.5 mW | 10.5 mW | 10.2 mW |
+| Routing | 0 DRC and antenna violations, 1.42 m of wire | 0 violations, 1.39 m | 0 violations, 1.01 m | 0 violations, 1.15 m |
+| Sign-off | Magic DRC 0 errors, LVS clean, gate-level tests 9 of 9 | precheck passed | gate-level tests pass | same |
 
 The 8 × 4 die first gave the v0.7.2 logic a third more room than 6 × 4 (12 % less wire, slow-corner
 margin up from 3.84 to 4.76 ns); v0.7.3 and v0.7.4 then spent some of it on deeper buffers and the
-quad-SPI link without losing margin (4.94 ns). The slow-corner
+quad-SPI link without losing margin (4.94 ns). v0.7.5's layout has 3.91 ns: the worst path moved to
+the branch unit's rule registers, logic v0.7.5 did not touch, because placement differs from run
+to run ([gds/README.md](gds/README.md) has the detail). The slow-corner
 timing work of v0.7.1 (a registered CRC input, a faster CRC update, registered FIFO and buffer
 state, and setup repair after global routing in `src/config.json`) is kept, and is described in
 [docs/verification_report.pdf](docs/verification_report.pdf).
@@ -466,10 +468,10 @@ bash scripts/docs.sh                     # rebuilds every PDF in docs/ (needs pd
 
 ## Status and limits
 
-All tests, on both host links, and all seventeen formal proofs pass on v0.7.5. v0.7.4 places,
+All tests, on both host links, and all seventeen formal proofs pass on v0.7.5, and v0.7.5 places,
 routes and meets timing at every corner on 8 × 4 Tiny Tapeout tiles on the CMOS5L template, with
-DRC and LVS clean and the Tiny Tapeout precheck passed; v0.7.5 adds 49 cells to the line codec's
-end of packet and needs the `gds` workflow run again. Known limits
+DRC and LVS clean and the cocotb suite passing 9 of 9 on the routed netlist. (v0.7.4 also passed
+the Tiny Tapeout precheck.) Known limits
 are listed in [Adding a protocol after fabrication](#adding-a-protocol-after-fabrication) and the
 design reference; the main ones are the return link bandwidth on the UART pins (10BASE-T frames
 longer than about 120 bytes overflow, and say so; the quad-SPI link returns them whole), 10BASE-T transmit only over quad SPI and not yet tried on a network card, JTAG scans that need
