@@ -6,8 +6,9 @@ Every document is a PDF here, built from its LaTeX source in [latex/](latex/) by
 | Document | Read it for |
 | --- | --- |
 | [protocol_emulator_design.pdf](protocol_emulator_design.pdf) | The design reference: every block, the host protocol, protocol recipes with exact bytes, the test list, implementation results, limits and files. Start here. |
-| [protocol_emulator_isa.pdf](protocol_emulator_isa.pdf) | The instruction set (v0.7.5): every instruction and field, the return messages, example programs (including 10BASE-T transmit and an ARP reply) and the version history. |
+| [protocol_emulator_isa.pdf](protocol_emulator_isa.pdf) | The instruction set (v0.7.6): every instruction and field, the return messages, example programs (including 10BASE-T transmit, an ARP reply and a UART to SPI bridge) and the version history. |
 | [standards_guide.pdf](standards_guide.pdf) | Tested receive and transmit programs for sixteen standards, from RS-485 to RC5 infrared, plus full SWD and JTAG hosts, and what the host still has to do for each. |
+| [proem_vs_pio.pdf](proem_vs_pio.pdf) | ProEm against the RP2040's PIO: the same protocols counted in both (PIO instructions and CPU code against ProEm instructions), four side by side (including WS2812 LED strips), and where PIO is the better tool. |
 | [line_codec.pdf](line_codec.pdf) | The line codec, signal by signal: tick sources, decoders, the transmit state machine, I2C conditions, the output stage. |
 | [branch_unit.pdf](branch_unit.pdf) | The branch unit: how the two BRANCH rules decide, their timing, and what the frame chain does with the result. |
 | [verification_report.pdf](verification_report.pdf) | How ProEm is verified and how far to trust it: seventeen formal proofs and what each assumes, mutation testing of every proof, the findings flagged for v0.8, and the sign-off of v0.7.1 (lint, synthesis, place and route at three corners, gate level, coverage, sigrok, and the two bugs found). |

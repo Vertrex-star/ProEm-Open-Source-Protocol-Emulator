@@ -32,7 +32,7 @@
 
 \title{ProEm: Verification Report\\\large ISA v0.7.3, second edition}
 \author{Paul Vincent Bezzina}
-\date{26 November 2026, revised 11 December 2026}
+\date{26 November 2026, revised 13 December 2026}
 
 \begin{document}
 \maketitle
@@ -42,6 +42,8 @@
 The first edition of this report (17 October) signed off v0.7.1: lint, synthesis, place and route at three corners, gate-level simulation, a second simulator, sigrok, coverage and six formal proofs. Two bugs came out of it, both fixed. This edition widens the formal side. Ten more proofs cover every block that had none: the host UART receiver, the control unit, the return path, the entry dispatcher together with the frame buffer, and every counter of the frame chain. Fifteen of the sixteen proofs are now also put through mutation testing: small faults are planted in the RTL, one at a time, and the proof must catch each one that changes behaviour. That turns ``the proof passes'' into a number for how much it can be trusted. No RTL logic was changed and the layout is untouched; the only change under \sig{src/} is a one- or two-sentence description in each file header. No new bug was found in the logic. Seven observations are flagged in Section~\ref{sec:flags} for a decision, none of which affects a standard in the guide; one of them, about rewriting \sig{LINK} while the return link is busy, was found by mutation testing of an existing proof. The results of the first edition are kept in Part~\ref{part:signoff}.
 
 \textbf{Revised for v0.7.2.} Following these findings, v0.7.2 fixes five of the seven in the RTL; the other two need no change (Section~\ref{sec:fixes}). Every proof was re-run on v0.7.2, the UART transmitter's proof now lets the divider change on any clock, the receiver is proved from 1 clock per bit, and the full pin-level regression passes, with two new checks. The project now uses 8 $\times$ 4 tiles. The \sig{gds} workflow built that layout on 27 November, and rebuilt it the same day after the host UART moved to the Tiny Tapeout UART pins: 26,069 cells at 32.4\,\% utilisation, timing met at every corner with 4.76\,ns of setup slack at the slow corner, DRC, antenna and LVS clean, and the gate-level tests pass on it (figures in \sig{gds/README.md}). The place-and-route results in Part~\ref{part:signoff} are those of v0.7.1 at 6 $\times$ 4.
+
+\textbf{Revised for v0.7.6.} v0.7.6 adds chain-to-chain forwarding (Section~\ref{sec:v076}): \sig{OUT} bit 0 sends a chain's received data into the other chain's transmit FIFO, so a bridge such as UART to SPI runs without the host. A new combinational block does it; its proof shows it is plain wiring when forwarding is off, so earlier programs behave exactly as before, and every test on both links, all eighteen proofs, lint and the cocotb suite pass. The new test also exposed an existing behaviour under back-pressure: a character that arrives while a chain waits for room for a status is not received and is not reported on its own. The layout must be rebuilt.
 
 \textbf{Revised for v0.7.5.} v0.7.5 adds 10BASE-T transmit at 50\,MHz, which the documents had called impossible (Section~\ref{sec:v075}). No new divider was needed: the existing split of a 5-clock bit into 40 and 60\,ns halves is within 802.3's transmit jitter limit. A new test that decodes the transmitted frames in software found the end of the frame wrong (a short extra bit, and TP\_IDL too short after a final 0); two lines of the line codec fix it. Every test on both links, all seventeen proofs, lint and the cocotb suite pass again, and both new lines are killed by mutation. The v0.7.5 layout meets timing at every corner (3.91\,ns of slow-corner slack, on paths v0.7.5 did not change), with DRC, antenna and LVS clean, and the cocotb suite passes 9 of 9 on its routed netlist.
 
@@ -76,6 +78,9 @@ v0.7.4 proofs & \sig{qspi\_target} (prove, free, cover; also at 2 clocks per SCK
 v0.7.4 mutation & \sig{qspi\_target} 119 faults: 115 killed, 4 equivalent, none survived; \sig{return\_path} re-run: the one QSPI-handshake survivor killed after the harness was strengthened; \sig{return\_path\_line}: a progress check added, 12 of 13 killed (the 13th killed by \sig{prove}); \sig{line\_codec\_sample} 24 targeted faults: 17 caught (15 by the bounded check, 2 only by the unbounded proof), 7 outside the property (Manchester) & \pass{} \\
 v0.7.5 RTL & 10BASE-T transmit: the end of packet on a Manchester line, two lines of \sig{line\_codec} (Section~\ref{sec:v075}) & changed \\
 v0.7.5 checks & New \sig{t\_ethernet\_tx} (8 checks) and cocotb ARP test; every test on both links again (70 directed test runs with 546 checks, and 38 random runs of 5,050 programs); all seventeen proofs re-run; lint; cocotb 9/9 on the RTL; 4 mutations of the change, 3 killed, 1 survivor explained & \pass{} 17/17 \\
+v0.7.6 RTL & Chain-to-chain forwarding: new \sig{forward\_path} block (two copies), \sig{OUT} bit 0 (Section~\ref{sec:v076}) & changed \\
+v0.7.6 checks & New \sig{forward\_path} proof (prove at FIFO depths 4 and 32, cover; 6 of 6 planted faults rejected); new \sig{t\_forward} (14 checks, both links) and cocotb bridge test; every test on both links again (74 directed test runs with 577 checks, and 38 random runs of 5,050 programs); eighteen proofs; lint; cocotb 10/10 & \pass{} 18/18 \\
+v0.7.6 layout & Not yet built: needs a new \sig{gds} run & pending \\
 v0.7.5 layout & 8 $\times$ 4 tiles, 50.1\,\% utilisation; timing met at all three corners (3.91\,ns slow-corner setup slack), DRC, antenna and LVS clean; cocotb 9/9 on the routed netlist, including the ARP exchange & \pass{} \\
 v0.7.4 regression & Every test on the UART link (34 groups, 18 random seeds), every test again over quad SPI (\sig{QSPI\_ALL=1}: 31 groups, every seed), \sig{t\_qspi} at four SCK rates, \sig{t\_qspi} also on Verilator (every line of \sig{qspi\_target} covered), cocotb 8/8 on the RTL and on the synthesised CMOS5L netlist, lint & \pass{} \\
 \bottomrule
@@ -181,6 +186,28 @@ With the same synthesis flow (slow corner, \sig{scripts/synth\_ihp.sh}), v0.7.5 
 \subsection{What is not known}
 
 Nothing has been sent to a network card. The 1\,ns between the measured 10\,ns and the $\pm$11\,ns limit is all that is left for the line driver and the cable; a receiver must accept $\pm$13.5\,ns, so a card is likely to accept the signal over a short cable, but that is an estimate. On hardware the host must also supply one \sig{DATA} every 0.8\,\textmu s once the 20 preloaded entries have gone, which the MicroPython example for the RP2040 cannot; it needs DMA into the PIO, or C.
+
+\section{v0.7.6: chain-to-chain forwarding}\label{sec:v076}
+
+\subsection{What changed}
+
+Each chain's received entries used to go only to the return path, and each chain's transmit FIFO was written only by the host's \sig{DATA}. A bridge (UART in, SPI out) therefore needed the host to read every byte and send it back down. v0.7.6 puts a small combinational block, \sig{forward\_path}, between each chain's received entries and the return path, in front of the other chain's FIFO write port. With \sig{OUT} bit 0 (\sig{FWD}, reserved until now) set on the receiving chain, data entries of length 1 to 8 are written into the other chain's FIFO; statuses, CRC results and length-0 entries still go to the host. The host's own \sig{DATA} wins a clash, and while the FIFO is full or its chain is being cleared or halted the entry stays in the source chain's frame buffer: forwarding uses the back-pressure the return link already applies. No other RTL changed, and no instruction or test builder sets bit 0 by accident (they build \sig{OUT} from named fields).
+
+\subsection{Proof}
+
+\sig{formal/forward\_path} proves the block with every input free, in front of a real host FIFO at depth 4 and at the chip's depth of 32: with \sig{FWD} clear it is exactly the old wiring; every entry handed over goes to exactly one place; only data entries are forwarded; a forwarded write carries the entry unchanged and is accepted (the FIFO is neither full nor flushing); and a host \sig{DATA} write always arrives unchanged. Five cover properties reach forwarding, a clash, a full FIFO, a status passing while forwarding, and a write to a non-empty FIFO. Six planted faults in the block (dropping each condition of the write, widening the length check, offering forwarded entries to the return path too, ignoring the return path's ready) each make the proof fail. The first version failed it: with forwarding off, the destination's data input showed the source entry rather than the host's data on clocks with no write, harmless but not ``plain wiring''; the mux now selects the forwarded entry only on a forward write.
+
+\subsection{Tests}
+
+\sig{t\_forward} runs on both host links. UART received on chain A at 115,200 baud comes out of chain B as SPI frames, decoded by a model, with four host bytes mixed in; the host gets chain A's statuses and none of its data. UART at 20 clocks per bit into chain B, forwarded to SPI on chain A at about an eighth of the rate (150 characters): every delivered byte is in order and appears once, nothing is lost until the buffers fill (66 characters on the UART link, 111 on quad SPI, where chain B's statuses leave sooner), then overflow statuses appear. A UART to UART bridge at twice the rate carries the stop bit as a second entry. With \sig{FWD} clear the data comes back to the host. The cocotb test \sig{test\_uart\_to\_spi\_bridge} runs a bridge through the Tiny Tapeout pins, so the \sig{gds} workflow's gate-level run will exercise the block. The whole suite passes again on both links, with all eighteen proofs, lint and cocotb 10 of 10.
+
+\subsection{What the test exposed}
+
+In the fast-to-slow case the first lost character had no overflow status before it: the frames on either side reported \texttt{01}. When a chain's frame buffer is full, the chain waits for room to store its status and is not armed for the next start bit, so a character that arrives then is never received, and there is no frame to mark. The overflow bit marks frames that lost entries, not characters never seen. This is the frame chain's behaviour under any back-pressure; with forwarding off and a slow return link, the same kind of run showed its first loss as a flagged overflow instead, but the waiting state is the same. It is documented as a limit rather than changed, because the frame chain is the most heavily tested block and a change there would reopen its verification. Bridges should run the destination at least as fast as the source, or keep bursts within about 64 characters.
+
+\subsection{Cost}
+
+The same local synthesis (slow corner) gives 24,708 cells and 472,461\,$\mu$m$^2$, against 24,736 and 473,260 for v0.7.5: the block is two 12-bit multiplexers and a little gating, smaller than ABC's run-to-run variation. Timing will come from the \sig{gds} run.
 
 \section{Why more formal, and why this method}
 
@@ -583,7 +610,7 @@ None of them changes how the chip behaves for a standard in the guide. The first
 bash scripts/lint.sh                     # Verilator -Wall
 bash scripts/run.sh                      # every pin-level test, then synthesis
 cd test && make && cd ..                 # cocotb, RTL
-bash scripts/formal.sh                   # seventeen proofs (OSS CAD Suite)
+bash scripts/formal.sh                   # eighteen proofs (OSS CAD Suite)
 bash scripts/coverage.sh                 # Verilator coverage, report in build/cov
 python3 scripts/sigrok_check.py          # needs sigrok-cli and build/t_standards
 PDK_ROOT=~/IHP-Open-PDK bash scripts/synth_ihp.sh typ_1p20V_25C

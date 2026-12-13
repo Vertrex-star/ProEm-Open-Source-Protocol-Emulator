@@ -62,8 +62,9 @@ def clock(ch, src, div, pin=0, edge=0, idle=0, etk=0):
     return [_op(0xB, ch), (v >> 24) & 0xFF, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF]
 
 
-def out(ch, drive, idle=0, pair=0, eop=0, i2c=0, cshigh=0):
-    return [_op(0xD, ch), (drive << 6) | (idle << 5) | (pair << 4) | (eop << 3) | (i2c << 2) | (cshigh << 1)]
+def out(ch, drive, idle=0, pair=0, eop=0, i2c=0, cshigh=0, fwd=0):
+    """OUT. fwd=1 (v0.7.6): this chain's received data entries go into the other chain's host FIFO, not to the host."""
+    return [_op(0xD, ch), (drive << 6) | (idle << 5) | (pair << 4) | (eop << 3) | (i2c << 2) | (cshigh << 1) | (fwd & 1)]
 
 
 def data(ch, length, val):

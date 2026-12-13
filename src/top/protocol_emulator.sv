@@ -4,12 +4,13 @@
 // Module: protocol_emulator
 // Type: Top level (chip core)
 // Hierarchy: tt_um_vertrex_star_proem > protocol_emulator
-// Submodules: uart_rx, qspi_target, control_unit, emulator_channel (x2), return_path
+// Submodules: uart_rx, qspi_target, control_unit, emulator_channel (x2), forward_path (x2), return_path
 // Author: Paul Vincent Bezzina
 // Language: SystemVerilog
 // Description: Chip core: synchronises every input pin, receives instructions on the host link (the UART, or quad SPI when
 // link_sel is high at reset), and runs the two emulator channels A and B side by side. Received data, frame status and link
-// events go back to the host through the return path, on the same link.
+// events go back to the host through the return path, on the same link. With OUT bit 0 set on a chain, its received data
+// goes into the other chain's host FIFO instead (forward_path, v0.7.6).
 // =============================================================================
 
 module protocol_emulator #(
@@ -120,6 +121,19 @@ logic host_ready_a;
 logic host_ready_b;
 logic rst_a;
 logic rst_b;
+// Forwarding (v0.7.6): what each channel's host FIFO is written with, and what the return path sees of each chain.
+logic ch_we_a;
+logic ch_we_b;
+logic [11:0] ch_wdata_a;
+logic [11:0] ch_wdata_b;
+logic ch_ready_a;
+logic ch_ready_b;
+logic ret_valid_a;
+logic ret_valid_b;
+logic [3:0] ret_len_a;
+logic [3:0] ret_len_b;
+logic [7:0] ret_data_a;
+logic [7:0] ret_data_b;
 
 always_ff @(posedge clk or negedge rst_n) begin
 	if (!rst_n) begin
@@ -267,12 +281,12 @@ emulator_channel #(
 	.run(run_a),
 	.run_mode(run_mode),
 	.halt(halt_a),
-	.host_we(host_we_a),
-	.host_wdata(host_wdata),
+	.host_we(ch_we_a),
+	.host_wdata(ch_wdata_a),
 	.line_config(line_a),
 	.clock_config(clock_a),
 	.out_config(out_a),
-	.host_ready(host_ready_a),
+	.host_ready(ch_ready_a),
 	.host_valid(host_valid_a),
 	.host_len(host_len_a),
 	.host_data(host_data_a),
@@ -318,12 +332,12 @@ emulator_channel #(
 	.run(run_b),
 	.run_mode(run_mode),
 	.halt(halt_b),
-	.host_we(host_we_b),
-	.host_wdata(host_wdata),
+	.host_we(ch_we_b),
+	.host_wdata(ch_wdata_b),
 	.line_config(line_b),
 	.clock_config(clock_b),
 	.out_config(out_b),
-	.host_ready(host_ready_b),
+	.host_ready(ch_ready_b),
 	.host_valid(host_valid_b),
 	.host_len(host_len_b),
 	.host_data(host_data_b),
@@ -338,18 +352,55 @@ emulator_channel #(
 	.select_out(select_out_b)
 );
 
+// Chain A's received data into chain B's host FIFO when chain A's OUT bit 0 is set, and the reverse.
+forward_path forward_ab (
+	.fwd(out_a[0]),
+	.src_valid(host_valid_a),
+	.src_len(host_len_a),
+	.src_data(host_data_a),
+	.src_ready(ch_ready_a),
+	.ret_valid(ret_valid_a),
+	.ret_len(ret_len_a),
+	.ret_data(ret_data_a),
+	.ret_ready(host_ready_a),
+	.host_we(host_we_b),
+	.host_wdata(host_wdata),
+	.dst_full(host_full_b),
+	.dst_active(rst_b && !halt_b),
+	.dst_we(ch_we_b),
+	.dst_wdata(ch_wdata_b)
+);
+
+forward_path forward_ba (
+	.fwd(out_b[0]),
+	.src_valid(host_valid_b),
+	.src_len(host_len_b),
+	.src_data(host_data_b),
+	.src_ready(ch_ready_b),
+	.ret_valid(ret_valid_b),
+	.ret_len(ret_len_b),
+	.ret_data(ret_data_b),
+	.ret_ready(host_ready_b),
+	.host_we(host_we_a),
+	.host_wdata(host_wdata),
+	.dst_full(host_full_a),
+	.dst_active(rst_a && !halt_a),
+	.dst_we(ch_we_a),
+	.dst_wdata(ch_wdata_a)
+);
+
 return_path #(
 	.RATIO_WIDTH(RATIO_WIDTH)
 ) returner (
 	.clk(clk),
 	.rst_n(rst_n),
 	.clk_ratio(tx_ratio),
-	.a_valid(host_valid_a),
-	.a_len(host_len_a),
-	.a_data(host_data_a),
-	.b_valid(host_valid_b),
-	.b_len(host_len_b),
-	.b_data(host_data_b),
+	.a_valid(ret_valid_a),
+	.a_len(ret_len_a),
+	.a_data(ret_data_a),
+	.b_valid(ret_valid_b),
+	.b_len(ret_len_b),
+	.b_data(ret_data_b),
 	.events(events),
 	.qspi_mode(link_qspi),
 	.link_take(qspi_take),

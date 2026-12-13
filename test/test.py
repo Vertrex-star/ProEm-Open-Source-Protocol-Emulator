@@ -539,3 +539,49 @@ async def test_ethernet_arp_reply(dut):
     assert decoded == reply, "the reply on uio[0] must decode to the frame the host built"
     assert ph.eth_fcs_ok(decoded) and decoded[21] == 2 and decoded[0:6] == pc_mac and decoded[22:28] == my_mac
     assert link.status[0] == [1], f"chain A status {link.status[0]}"
+
+
+@cocotb.test()
+async def test_uart_to_spi_bridge(dut):
+    """v0.7.6: chain A receives UART on uio[6] with OUT FWD set; chain B sends each byte on as SPI (data uio[3], SCK uio[5],
+    CS uo_out[7]) with no host relaying. The host sees chain A's statuses and none of its data."""
+    link = await power_on_qspi(dut)
+    div = 50
+    await link.send(ph.halt(1) + ph.clear(1) + ph.order(1, 1) + ph.line(1, 0, 0) + ph.clock(1, ph.GENERATE, 4, pin=1)
+                    + ph.out(1, 3) + ph.start(1, 0, 0, 0, 1) + ph.main(1, 8, 1) + ph.run(1))
+    await link.send(ph.halt(0) + ph.clear(0) + ph.order(0, 0) + ph.line(0, 0, 6) + ph.clock(0, ph.ASYNC, div)
+                    + ph.out(0, 0, fwd=1) + ph.start(0, 0x00, 1, 0, 0, pin=6) + ph.main(0, 8, 0, pin=6) + ph.run(0))
+    sent = [0x3C, 0xA5, 0x00, 0xFF, 0x5A, 0x81]
+    got, bits = [], []
+
+    async def spi_monitor():
+        prev = 0
+        while True:
+            await RisingEdge(dut.clk)
+            sck = (int(dut.uio_out.value) >> 5) & 1
+            cs = (int(dut.uo_out.value) >> 7) & 1
+            if not cs and sck and not prev:
+                bits.append((int(dut.uio_out.value) >> 3) & 1)
+                if len(bits) == 8:
+                    got.append(sum(b << (7 - k) for k, b in enumerate(bits)))
+                    bits.clear()
+            prev = sck
+
+    def level(v):
+        e = int(dut.ext_in.value)
+        dut.ext_in.value = (e | (1 << 6)) if v else (e & ~(1 << 6))
+
+    mon = cocotb.start_soon(spi_monitor())
+    level(1)
+    await ClockCycles(dut.clk, 200)
+    for b in sent:
+        for v in [0] + [(b >> k) & 1 for k in range(8)] + [1, 1]:
+            level(v)
+            await ClockCycles(dut.clk, div)
+    await ClockCycles(dut.clk, 2000)
+    await link.quiet()
+    mon.cancel()
+    dut._log.info(f"SPI out of chain B: {[hex(x) for x in got]}; chain A data to host {link.got[0]}, status {link.status[0]}")
+    assert got == sent, "every UART byte must come out of chain B as an SPI byte, in order"
+    assert not [v for (n, v) in link.got[0] if n == 8], "forwarded data must not also go to the host"
+    assert link.status[0] == [1] * len(sent), f"chain A statuses {link.status[0]}"

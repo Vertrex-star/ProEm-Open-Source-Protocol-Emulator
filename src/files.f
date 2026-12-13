@@ -22,6 +22,7 @@ src/core/frame_chain/frame_chain.sv
 src/core/line_codec.sv
 src/core/entry_dispatch.sv
 src/core/control_unit.sv
+src/core/forward_path.sv
 src/core/return_path.sv
 src/core/emulator_channel.sv
 src/top/protocol_emulator.sv

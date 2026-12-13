@@ -7,17 +7,6 @@ bit per clock, with exact timing, and sends back what it received plus a status 
 Target: IHP SG13CMOS5L 130 nm through [Tiny Tapeout](https://tinytapeout.com) (8 × 4 tiles), 50 MHz.
 Top module for Tiny Tapeout: `tt_um_vertrex_star_proem`.
 
-# Design Choices
-The design was first conceptualised in late September and turned into a 'working' prototype in early October. It has not been tested on an FPGA, only through numerous tests in simulation, as I do not have access to an FPGA.
-
-Many design choices at the time were made assuming that contestants would have 6x4 tiles rather than 8x4. Crucial design choices that had been a massive bottleneck have been updated to use the new chip area, notably the addition of a QSPI host link and deeper FIFO buffers to counter back pressure, particularly with the Ethernet protocol. Less crucial things have remained the same.
-
-This architecture deviates quite significantly from the reference design provided by Jane Street, the PIO of the RP2040. The RP2040's PIO is impressive, but since communication standards are repetitive and ultimately boil down to a HEADER, MAIN and END frame, I did not think a simplified CPU architecture was the best approach. CPUs introduce a lot of issues, including pipeline hazards and branch misprediction penalties from the JMP instruction. I therefore took an FSM approach to the architecture, taking advantage of the repetitive nature of communication standards; the only similarity this design has to a CPU is the Control Unit. The ISA consists of only 16 instructions. The space utilisation could be optimised significantly, but I have chosen not to, to ensure the chip works when it is manufactured.
-
-The flexibility of this design is limited to the decoders and encoders implemented in it. I did attempt to devise a decoder and encoder architecture that would allow any encoding method to be programmed and processed, but this proved challenging, and I decided a better use of my limited time was to optimise the general architecture rather than introduce new failure points.
-
-I have included Claude as a contributor to this repo because of the immense help it provided in debugging, improving and formalising the RTL blocks, connecting them all together, writing all the documentation (I'm not a big fan of writing) and helping me create a unique ISA.
-
 ## 26 serial standards from one 16-instruction ISA
 
 Every standard below runs on the same silicon; only the instruction bytes the host sends change.
@@ -35,6 +24,27 @@ JTAG was never designed in: it was added after the RTL was frozen, from existing
 | Industrial | RS-232/422/485, Modbus RTU, PROFIBUS DP, SDI-12 |
 | Networking and line codes | **10BASE-T** Ethernet receive and transmit (transmit from v0.7.5, quad-SPI link), **Manchester** |
 | Lighting, stage and marine | DMX512, DALI, NMEA 0183 |
+
+### Programs that describe the frame, not the pins
+
+An RP2040's PIO, the usual way to add a protocol to a small chip, is programmed by saying how the
+pins move, cycle by cycle; anything with state beyond a shift register (NRZI, bit stuffing, a CRC,
+a handshake) runs in C on the CPU. A ProEm program says what the frame looks like, and the chip's
+line codec, CRC unit and reply unit do the rest. For a plain UART the two are even; the gap opens
+with the protocols that have that state:
+
+| Job | RP2040 PIO (published project) | ProEm |
+| --- | --- | --- |
+| UART transmit | 4 instructions | 5 instructions, then 2 per byte |
+| I2C register write and read | 22 instructions + 164 lines of C | 12 instructions, one program for both |
+| USB low speed, packet with CRC-16 | 32 instructions (a whole PIO block) + about 1,300 lines of C | 13 instructions (39 bytes) |
+| USB low speed, receive, check CRC, send ACK | as above | 12 instructions; the chip answers by itself |
+| CAN frame with CRC-15 and ACK | 32 instructions + about 1,120 lines of C | 10 instructions |
+| 10BASE-T receive | not implemented | 8 instructions |
+| WS2812 LED strip | 4 instructions; the CPU sends one word per LED | 7 instructions, then 9 entries (18 bytes) per LED, each LED bit expanded by the host: PIO is ahead here |
+
+What was counted, the sources, where PIO is the better tool, and four jobs side by side are in
+[docs/proem_vs_pio.pdf](docs/proem_vs_pio.pdf).
 
 ![Architecture](docs/images/protocol_emulator_architecture.png)
 ## Contribution
@@ -56,10 +66,10 @@ JTAG was never designed in: it was added after the RTL was frozen, from existing
 | Reacting on chip | `BRANCH` rules change a frame's direction, or abort it, from a field just received or from the line not reading back what the chip drove |
 | CRC and reply on chip | Any CRC of 1 to 16 bits, checked on receive or appended on transmit; a fixed reply (USB ACK, CAN ACK slot) sent a set number of bits after a good or bad frame |
 | Long packets | `DATA` streams while a frame runs; fixed-timing lines report an underrun if the data runs out |
-| Logic | v0.7.5 layout: 26,926 cells after synthesis, 36,629 after place and route (50.1 % of the 8 × 4 core area) |
+| Logic | v0.7.5 layout (v0.7.6 adds the forwarding block; the `gds` workflow must be run again): 26,926 cells after synthesis, 36,629 after place and route (50.1 % of the 8 × 4 core area) |
 | Timing | v0.7.5 layout: met after routing at all three corners on CMOS5L, 3.91 ns setup slack at 1.08 V, 125 °C (up to 62 MHz); gate-level tests 9 of 9 on the routed netlist |
-| Verification | 17 blocks proven with SymbiYosys (FIFOs also at the chip's own depths), mutation score 91.6 % (quad-SPI target: 115 of 115 behaviour-changing faults killed), Lean 4 proofs, 39 pin-level test groups run on both host links plus 10BASE-T transmit over quad SPI, gate-level tests |
-| Instruction set | ISA v0.7.5 (v0.7.2 instructions, deeper buffers, quad-SPI host link, 10BASE-T transmit), see [docs/protocol_emulator_isa.pdf](docs/protocol_emulator_isa.pdf) |
+| Verification | 18 blocks proven with SymbiYosys (FIFOs also at the chip's own depths), mutation score 91.6 % (quad-SPI target: 115 of 115 behaviour-changing faults killed), Lean 4 proofs, 39 pin-level test groups run on both host links plus 10BASE-T transmit over quad SPI, gate-level tests |
+| Instruction set | ISA v0.7.6 (v0.7.2 instructions, deeper buffers, quad-SPI host link, 10BASE-T transmit, chain-to-chain forwarding), see [docs/protocol_emulator_isa.pdf](docs/protocol_emulator_isa.pdf) |
 
 ## How it works
 
@@ -159,6 +169,28 @@ field, and a receive program that leaves one at 0 waits on the wrong pin. The 64
 the line for 58 µs (72 bytes with the preamble and SFD, 40 clocks each, then TP_IDL). The transmitted signal is
 described under [Status and limits](#status-and-limits); it has not yet been tried against a real
 network card.
+
+### Example: a UART to SPI bridge without the host (v0.7.6)
+
+Setting `OUT` bit 0 (`FWD`) on a chain sends the data it receives into the other chain's host FIFO
+instead of to the host. Once both chains are loaded, a bridge runs by itself; the host only sees
+the statuses.
+
+```python
+import proem_host as ph
+# Chain B: SPI controller, one 8-bit frame (MSB first) whenever an entry is waiting
+link.send(ph.halt(1) + ph.clear(1) + ph.order(1, 1) + ph.line(1, 0, 0) + ph.clock(1, ph.GENERATE, 4, pin=1)
+          + ph.out(1, 3) + ph.start(1, 0, 0, 0, 1) + ph.main(1, 8, 1) + ph.run(1))
+# Chain A: UART receive at 115,200 baud on pin 2, data forwarded to chain B
+link.send(ph.halt(0) + ph.clear(0) + ph.order(0, 0) + ph.line(0, 0, 2) + ph.clock(0, ph.ASYNC, 434)
+          + ph.out(0, 0, fwd=1) + ph.start(0, 0x00, 1, 0, 0, pin=2) + ph.main(0, 8, 0, pin=2) + ph.run(0))
+```
+
+Entries are copied as they are, so the destination frame must take exactly what the source frame
+returns (a UART to UART bridge reads and sends 9 bits, so the stop bit travels as a second entry).
+There is no flow control on the line: if the destination is slower, about 64 characters are
+buffered, and then frames report overflow. `t_forward` tests this bridge, the overflow case, a
+UART to UART bridge and the off case on both host links; the ISA document has the details.
 
 New to the toolchain? [docs/toolchain_guide.pdf](docs/toolchain_guide.pdf) explains YAML, the C++
 tests, cocotb, lint, coverage, sigrok, formal proofs, the ASIC flow, timing and Tiny Tapeout from
@@ -430,14 +462,16 @@ all of it over quad SPI.
 | `t_jtag` | JTAG host on both chains against an IEEE 1149.1 TAP model: reset, IDCODE, IR scan, 32-bit DR write and read-back, BYPASS; TCK 250 kHz to 6.25 MHz |
 | `t_qspi` | Quad-SPI host link (v0.7.4): LINK_SEL strap, idle link reads only `0x00`, 10BASE-T frames up to 1,518 bytes returned whole, CS_n raised part-way through bytes at random with SCK jitter, HOST_FULL flow control streaming 64 bytes through the 32-entry FIFO; SCK at clk/6, /8, /16 and /40 |
 | `t_ethernet_tx` | 10BASE-T transmit at 50 MHz over quad SPI (v0.7.5): frames of 64 to 1,518 bytes read back by the other chain and by a software receiver at 0 and ±100 ppm, bit and edge timing (jitter at 8.0 and 8.5 bit times), the complement on the pair pin, TP_IDL, a link pulse between frames, and an ARP request on `uio[6]` answered with a reply built by the host |
+| `t_ws2812` | WS2812 LED strips: each LED bit sent as three 400 ns NRZ bits (100 or 110), decoded by pulse width with every high and low time checked against the datasheet; 1 and 3 LEDs on either link, 60 LEDs streamed over quad SPI; the line latches low |
+| `t_forward` | Chain-to-chain forwarding (v0.7.6): UART in, SPI out with no host relaying and host bytes mixed in; a fast UART into a slow SPI (in-order delivery, overflow reported once the buffers fill); UART to UART at twice the rate; forwarding off; both host links and both directions |
 
 ## Formal proofs
 
-Seventeen RTL blocks are proven with [SymbiYosys](https://github.com/YosysHQ/sby),
+Eighteen RTL blocks are proven with [SymbiYosys](https://github.com/YosysHQ/sby),
 for every possible input sequence and with no depth limit: the host FIFO, frame buffer, UART
 receiver and transmitter, quad-SPI target (v0.7.4), control unit (against a second decoder written from the ISA), return
 path, entry dispatcher, branch unit, CRC unit, line codec, start router, START, header, MAIN and
-END counters, and the watchdog. Each harness wraps the unchanged RTL with a small reference model,
+END counters, the watchdog, and (v0.7.6) the forwarding block, in front of a real host FIFO. Each harness wraps the unchanged RTL with a small reference model,
 mostly written from the ISA rather than the RTL; each proof also has a cover task showing its
 interesting cases are reachable, and mutation testing (`scripts/mutate.py`) checks that planted
 faults make the proofs fail. With the
@@ -479,13 +513,14 @@ bash scripts/docs.sh                     # rebuilds every PDF in docs/ (needs pd
 
 ## Status and limits
 
-All tests, on both host links, and all seventeen formal proofs pass on v0.7.5, and v0.7.5 places,
-routes and meets timing at every corner on 8 × 4 Tiny Tapeout tiles on the CMOS5L template, with
-DRC and LVS clean and the cocotb suite passing 9 of 9 on the routed netlist. (v0.7.4 also passed
-the Tiny Tapeout precheck.) Known limits
+All tests, on both host links, all eighteen formal proofs and the cocotb suite (10 of 10) pass on
+v0.7.6. v0.7.5 places, routes and meets timing at every corner on 8 × 4 Tiny Tapeout tiles on the
+CMOS5L template, with DRC and LVS clean and the cocotb suite passing on the routed netlist; v0.7.6
+adds the forwarding block and needs the `gds` workflow run again. (v0.7.4 also passed the Tiny
+Tapeout precheck.) Known limits
 are listed in [Adding a protocol after fabrication](#adding-a-protocol-after-fabrication) and the
 design reference; the main ones are the return link bandwidth on the UART pins (10BASE-T frames
-longer than about 120 bytes overflow, and say so; the quad-SPI link returns them whole), 10BASE-T transmit only over quad SPI and not yet tried on a network card, JTAG scans that need
+longer than about 120 bytes overflow, and say so; the quad-SPI link returns them whole), 10BASE-T transmit only over quad SPI and not yet tried on a network card, forwarding bridges with no flow control on the line (a fast source loses characters once about 64 are buffered), JTAG scans that need
 TDI and TDO in the same pass, and the instruction link rate when feeding fast fixed-timing lines. Every block has a formal proof except the integration of the frame
 chain, the channel and the chip core, and the line codec's data path (apart from where an NRZ line
 is sampled, proven from v0.7.4); those are covered by
