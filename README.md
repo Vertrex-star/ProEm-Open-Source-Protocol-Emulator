@@ -16,7 +16,7 @@ JTAG was never designed in: it was added after the RTL was frozen, from existing
 (see [Adding a protocol after fabrication](#adding-a-protocol-after-fabrication)).
 
 ## Video
-https://github.com/user-attachments/assets/545bccd8-0271-4079-929c-0865717402c5
+https://github.com/user-attachments/assets/b013ae5c-c646-470b-bea0-280e02f970d7
 
 ## Design Choices
 
