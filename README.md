@@ -15,7 +15,7 @@ the rest use the ready-made programs in [docs/standards_guide.pdf](docs/standard
 JTAG was never designed in: it was added after the RTL was frozen, from existing instructions only
 (see [Adding a protocol after fabrication](#adding-a-protocol-after-fabrication)).
 
-Design Choices
+## Design Choices
 
 The design was first conceptualised in late September and turned into a 'working' prototype in early October. It has not been tested on an FPGA, only through numerous tests in simulation, as I do not have access to an FPGA.
 
