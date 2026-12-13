@@ -15,6 +15,20 @@ the rest use the ready-made programs in [docs/standards_guide.pdf](docs/standard
 JTAG was never designed in: it was added after the RTL was frozen, from existing instructions only
 (see [Adding a protocol after fabrication](#adding-a-protocol-after-fabrication)).
 
+Design Choices
+
+The design was first conceptualised in late September and turned into a 'working' prototype in early October. It has not been tested on an FPGA, only through numerous tests in simulation, as I do not have access to an FPGA.
+
+Many design choices at the time were made assuming that contestants would have 6x4 tiles rather than 8x4. Crucial design choices that had been a massive bottleneck have been updated to use the new chip area, notably the addition of a QSPI host link and deeper FIFO buffers to counter back pressure, particularly with the Ethernet protocol. Less crucial things have remained the same.
+
+This architecture deviates quite significantly from the reference design provided by Jane Street, the PIO of the RP2040. The RP2040's PIO is impressive, but since communication standards are repetitive and ultimately boil down to a HEADER, MAIN and END frame, I did not think a simplified CPU architecture was the best approach. CPUs introduce a lot of issues, including pipeline hazards and branch misprediction penalties from the JMP instruction. I therefore took an FSM approach to the architecture, taking advantage of the repetitive nature of communication standards; the only similarity this design has to a CPU is the Control Unit. The ISA consists of only 16 instructions. The space utilisation could be optimised significantly, but I have chosen not to, to ensure the chip works when it is manufactured.
+
+An additional reason for this architecture is verification. The parts of a protocol that are easy to get wrong, such as line coding, bit stuffing, CRCs and timing, live in fixed blocks, and 18 of those blocks have a formal proof in SymbiYosys that covers every possible input sequence. A program only configures these blocks, so every protocol written for ProEm builds on that work rather than reimplementing it. On a bit-bang processor such as the RP2040's PIO, each protocol program is its own piece of software, and showing that the processor is correct says nothing about whether the program is. How the blocks join together, and whether a program's settings are right for a given protocol, are checked by tests rather than proofs, but adding a new protocol still means choosing new settings for blocks that are already verified, not writing and verifying new code.
+
+The flexibility of this design is limited to the decoders and encoders implemented in it. I did attempt to devise a decoder and encoder architecture that would allow any encoding method to be programmed and processed, but this proved challenging, and I decided a better use of my limited time was to optimise the general architecture rather than introduce new failure points.
+
+I have included Claude as a contributor to this repo because of the immense help it provided in debugging, improving and formalising the RTL blocks, connecting them all together, writing all the documentation (I'm not a big fan of writing) and helping me create a unique ISA.
+
 | Area | Standards |
 | --- | --- |
 | Embedded and board level | **UART**, **SPI** (controller in all four modes, and target), 3-wire SPI, **I2C** (controller and target), SMBus/PMBus, SD card (SPI mode), MDIO |
