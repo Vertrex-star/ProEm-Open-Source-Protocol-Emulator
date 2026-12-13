@@ -1,0 +1,166 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.1cm]{geometry}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fancyhdr}
+
+\definecolor{codebg}{HTML}{F4F7F6}
+\newcommand{\sig}[1]{\texttt{#1}}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+\lstset{basicstyle=\ttfamily\small,backgroundcolor=\color{codebg},frame=none,xleftmargin=6pt,xrightmargin=6pt,aboveskip=6pt,belowskip=6pt,columns=fullflexible,keepspaces=true,showstringspaces=false}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small Paul Vincent Bezzina \textbar{} ProEm - Open Source Protocol Emulator}
+\rhead{\small ProEm and PIO compared}
+\cfoot{\small\thepage}
+
+\title{ProEm and the RP2040 PIO\\\large The same protocols in two instruction sets}
+\author{Paul Vincent Bezzina}
+\date{12 December 2026}
+
+\begin{document}
+\sloppy
+\maketitle
+\thispagestyle{fancy}
+
+\begin{abstract}
+The Raspberry Pi RP2040's PIO is the best-known way to make a small chip speak protocols it was not built for, so it is the natural thing to compare ProEm with. This document takes the protocols ProEm supports, finds the published PIO implementation of each, and counts what it takes on both sides: PIO instructions plus the C the CPU has to run, against ProEm instructions plus what its host has to do. For protocols that are only a shift register with a start and a stop, the two are about even; PIO's UART transmitter is 4 instructions. For pulse-width protocols such as WS2812 LED strips PIO is ahead: ProEm can drive them, but its host has to expand every bit. The difference appears once a protocol has framing, line coding, bit stuffing, a CRC or a handshake. A low-speed USB transmit with its CRC-16 is 13 ProEm instructions (39 bytes); the PIO project that does it fills a whole PIO block (32 instructions) and needs about 1,300 lines of C, because NRZI coding, bit stuffing and the CRC run on the CPU. That is the trade ProEm makes: the protocol machinery is in verified silicon, so a program describes the frame instead of building it.
+\end{abstract}
+
+\section{Two ways to describe a protocol}
+
+A \textbf{PIO program says how the pins move}. Each of the RP2040's two PIO blocks has four state machines sharing 32 instruction slots; an instruction can shift a bit out, wait for a pin, jump, or set a pin, and each takes one clock (with optional delay). Anything the state machine does not do, such as building the bit stream, computing a CRC, inserting stuffed bits or deciding to answer, the CPU does in C and feeds through a FIFO.
+
+A \textbf{ProEm program says what the frame looks like}. Each channel has the parts every serial frame is made of, in hardware: a line codec (NRZ, NRZI, Manchester, a differential pair), a clock unit (generate, follow, recover), a start field, up to six header fields, a main field, an end condition, a CRC unit with append and check, a reply unit, and branch rules. A program sets them: this line code, this many clocks per bit, this start pattern, this many bits, this CRC polynomial, answer with this pattern if the CRC is good. Instructions are 1 to 5 bytes and arrive over the host link (UART pins or quad SPI).
+
+The two are good at different things. PIO can produce any waveform its clock can resolve, including ones no standard defines; ProEm can only produce frames its blocks describe. In exchange, ProEm's blocks have been checked once (seventeen formal proofs and a pin-level suite, see the verification report), so a ProEm program cannot get NRZI, stuffing or a CRC wrong: it does not implement them.
+
+\section{The count}
+
+\subsection{What was counted}
+
+\begin{itemize}
+\item \textbf{PIO}: instructions in the \sig{.pio} programs, and the lines of C the protocol needs on the CPU (the \sig{\% c-sdk} block that sets the state machine up, and the driver files), not counting blank lines or comments. Application code (the example's \sig{main}, a TCP/IP stack, a USB class driver) is not counted. Sources: \sig{raspberrypi/pico-examples} at commit \sig{0d62f75}, \sig{sekigon-gonnoc/Pico-PIO-USB} at \sig{c55e698}, \sig{kingyoPiyo/Pico-10BASE-T} at \sig{a7f78cb}, \sig{KevinOConnor/can2040} at \sig{2988d4f}.
+\item \textbf{ProEm}: instructions and bytes of the program the pin-level tests run for that job (file named in each row), and what the host still has to do. The host's link driver (for example \sig{host/qspi\_rp2040.py}) is not counted, as the PIO side's SDK is not.
+\end{itemize}
+
+\subsection{Results}
+
+\begin{center}
+{\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{3.9cm}>{\raggedright\arraybackslash}p{3.2cm}L@{}}
+\toprule
+Job & PIO: instructions, and C on the CPU & ProEm: instructions (bytes) & In ProEm's hardware, on the CPU with PIO \\
+\midrule
+UART transmit, 8N1 & 4 (\sig{uart\_tx}); 22 lines of set-up & 5 (18) set-up, 2 per byte (\sig{t\_uart}) & Nothing: even \\
+UART receive & 4, or 9 with a framing check (\sig{uart\_rx}); 35 lines & 5 (17) returning the stop bit (\sig{t\_uart}); 8 (30) checking it, 2 stop bits (\sig{t\_standards}, DMX512) & Even. Both check the stop bit in their longer version and flag a framing error or break: PIO with an IRQ, ProEm with a header that must read 1, which aborts the frame with status \texttt{02} \\
+SPI controller & 2 to 9 by mode and chip select (\sig{spi}); 44 + 47 lines & 7 (22) set-up, 3 per 16-bit word (\sig{t\_spi}) & Even; both handle chip select, and ProEm adds a watchdog \\
+I\textsuperscript{2}C register write and read & 22 (\sig{i2c}, \sig{set\_scl\_sda}); 36 + 128 lines, which build each START, repeated START and STOP from PIO instructions and handle the NAK the PIO flags & 12 (42), one program for both (\sig{t\_i2c}) & START, repeated START and STOP, ACK checking, NAK reported as a status \\
+10BASE-T transmit & 3 (a serialiser, \sig{ser\_10base\_t}); 20 + 204 lines, which Manchester-code each byte through a 256-entry table, add the CRC-32 and send link pulses & 12 (40) set-up, then \sig{MAIN}, one \sig{DATA} per byte and \sig{RUN} (\sig{t\_ethernet\_tx}) & Manchester coding, preamble, TP\_IDL. Both leave the CRC-32 and link pulses to the CPU \\
+10BASE-T receive & Not implemented in Pico-10BASE-T (``will be implemented in the future'') & 8 (24) (\sig{t\_ethernet\_tx}) & Manchester decoding with clock recovery, the SFD, the end of the frame \\
+USB low speed, transmit DATA1 with CRC-16 & 32, a whole PIO block (\sig{usb\_tx}, \sig{usb\_rx}), shared with receive; about 1,300 lines for a host (\sig{pio\_usb.c}, \sig{pio\_usb\_host.c}, \sig{usb\_crc.c}) & 13 (39) with 4 data bytes (\sig{t\_crc}) & NRZI, bit stuffing, SYNC, the CRC-16, end of packet \\
+USB low speed, receive with CRC-16 check and ACK & as above & 12 (43) (\sig{t\_crc}) & NRZI decoding, unstuffing, the CRC check, and the ACK handshake within the bus turnaround \\
+WS2812 LED strip & 4 (\sig{ws2812}); 30 lines of set-up; the CPU pushes one 24-bit word per LED & 7 (17) set-up, then \sig{MAIN}, 9 \sig{DATA} per LED (18 bytes) and \sig{RUN} (\sig{t\_ws2812}) & PIO ahead: it shapes each pulse itself, where ProEm's host expands every LED bit into three 400\,ns line bits \\
+CAN frame & 32, a whole PIO block; about 1,120 lines (\sig{can2040.c}), which stuff and unstuff, compute the CRC-15 and inject the ACK & 10 (32), receive with CRC-15 check and ACK (\sig{t\_crc}) & Unstuffing, the CRC-15 check, the ACK bit \\
+\bottomrule
+\end{tabularx}}
+\end{center}
+
+Two cautions. First, the PIO projects do more than the ProEm program in their row: can2040 is a complete CAN controller (transmit, arbitration, error handling) and Pico-PIO-USB a complete host and device, and part of their C serves that. The comparison is of what each side must contain to do the job in the row, not of the projects as a whole. Second, the counts are of program text. ProEm's machinery is not free: it is 36,629 cells on 8 $\times$ 4 Tiny Tapeout tiles. The complexity has moved from each program into the chip, where it was designed and verified once.
+
+\section{Four jobs side by side}
+
+\subsection{UART transmit: even}
+
+PIO's UART transmitter is four instructions (Raspberry Pi \sig{pico-examples}, BSD-3-Clause):
+
+\begin{lstlisting}
+    pull       side 1 [7]  ; Assert stop bit, or stall with line in idle state
+    set x, 7   side 0 [7]  ; Preload bit counter, assert start bit for 8 clocks
+bitloop:                   ; This loop will run 8 times (8n1 UART)
+    out pins, 1            ; Shift 1 bit from OSR to the first OUT pin
+    jmp x-- bitloop   [6]  ; Each loop iteration is 8 cycles.
+\end{lstlisting}
+
+ProEm's is five set-up instructions and two per byte:
+
+\begin{lstlisting}
+LINE  NRZ on pin 0          CLOCK ASYNC, DIV = 434 (115,200 baud at 50 MHz)
+OUT   push-pull, idle 1     START write 1 bit: 0          MAIN write 9 bits
+DATA  {8, byte}  DATA {1, 1}   ... per byte, then RUN
+\end{lstlisting}
+
+Neither is simpler in any useful sense. PIO sets the baud rate with a clock divider in the C set-up and eight PIO clocks per bit; ProEm with \sig{DIV}. A shift register with a start and stop bit is exactly what PIO is built for.
+
+\subsection{USB low speed: the gap}
+
+To send a DATA1 packet, the bits on the wire are SYNC, the PID, the data, a CRC-16, with a stuffed 0 after every six 1s, all NRZI-coded on a differential pair, and an end of packet (two bit times of SE0, then J). In Pico-PIO-USB the PIO transmitter is 5 instructions that put out J, K or SE0 from two bits the CPU supplies per bit time; before each packet, C computes the CRC and runs \sig{pio\_usb\_ll\_encode\_tx\_data}, a loop that NRZI-codes every bit, counts 1s, inserts the stuffed bits and appends SE0. Receive needs a 17-instruction edge detector and a 10-instruction NRZI decoder, which together with the transmitter fill all 32 slots of a PIO block. The handshake after a received packet (check the CRC, then ACK within the bus turnaround) is again C.
+
+In ProEm the same packet is the tested program from \sig{t\_crc}:
+
+\begin{lstlisting}
+LINE   NRZI pair, D+ on pin 0, D- on pin 1, stuff after six 1s
+CLOCK  RECOVER, 33 clocks per bit (1.5 Mbit/s)
+OUT    drive while sending, pair, end of packet
+START  write 0x80 (SYNC)          HDR 1  write 0x4B (DATA1 PID)
+MAIN   write 32 bits
+CRC A  16 bits, polynomial 0x8005, from MAIN, start at all ones
+CRC B  on, append, inverted       DATA x 4, RUN WRITE
+\end{lstlisting}
+
+Thirteen instructions, 39 bytes. The host sends the data and nothing else; the line codec does NRZI and stuffing, the CRC unit computes and appends the CRC-16, the codec sends the end of packet. Receiving and answering is 12 instructions: the same blocks, \sig{CRC B} set to check, and \sig{REPLY} set to send \texttt{ACK} when the CRC is good, so the chip answers on its own, within the turnaround, while the host only reads the result.
+
+\subsection{10BASE-T transmit: closer than it looks}
+
+Pico-10BASE-T's PIO program is three instructions (MIT licence):
+
+\begin{lstlisting}
+    out pc, 2  side 0b00    ; IDLE
+    out pc, 2  side 0b01    ; LOW
+    out pc, 2  side 0b10    ; HIGH
+\end{lstlisting}
+
+It is a serialiser: it jumps to one of three line states for every two bits the CPU supplies, at 20\,MHz (the system clock is set to 120\,MHz). The CPU turns each frame byte into its Manchester-coded form through a 256-entry table, adds the preamble, the CRC-32 and the end of frame, and sends a link pulse every 16\,ms.
+
+ProEm's program is 12 instructions of set-up (line, clock, output, a 56-bit preamble from \sig{START} and six headers), then for each frame a \sig{MAIN}, one \sig{DATA} per byte and \sig{RUN}; the line codec does the Manchester coding and TP\_IDL. Here the two share more than they differ: both leave the CRC-32 and the link pulses to the CPU (ProEm's CRC unit is at most 16 bits wide), and both depend on the CPU keeping up, since ProEm needs one \sig{DATA} every 0.8\,\textmu s over the quad-SPI link once its 32-entry FIFO has drained. Where ProEm is ahead is receive: 8 instructions recover the clock from the line, find the SFD and end the frame at TP\_IDL; Pico-10BASE-T does not receive. ProEm's version of this, an ARP reply, is in the instruction set document.
+
+\subsection{WS2812 LED strips: PIO ahead}
+
+A WS2812 bit is 1.25\,\textmu s: about 0.4\,\textmu s high then 0.85\,\textmu s low for a 0, 0.8 then 0.45 for a 1, each part $\pm$150\,ns, and a low line for over 50\,\textmu s latches the colours. The information is in the width of each pulse, not in a level per bit time, so no line code maps one LED bit to one bit on the wire. PIO's example handles that in its program: four instructions shift a bit out, go high, and stay high for one or two more slots depending on the bit, so the CPU pushes one 24-bit colour per LED.
+
+ProEm does it by having the host send each LED bit as three NRZ bits of 400\,ns (\sig{CLOCK} ASYNC, \sig{DIV} 20 at 50\,MHz): \texttt{100} for a 0, which is 0.4\,\textmu s high and 0.8 low, and \texttt{110} for a 1, 0.8 high and 0.4 low, every part within 50\,ns of the datasheet. One LED is then 72 line bits, 9 \sig{DATA} entries; \sig{OUT} drives always and idles low, so the line latches by itself after the frame. \sig{t\_ws2812} decodes the pin by pulse width alone, as an LED would: strips of 1 and 3 LEDs loaded whole before \sig{RUN WRITE} on either host link, and 60 LEDs streamed over quad SPI (540 entries, each 3.2\,\textmu s on the line against 0.48\,\textmu s on the link), all with the times exact and a latch of over 60\,\textmu s. It works, and at 7 instructions of set-up the program is short, but it costs the host an expansion and 18 bytes per LED where PIO takes 3. This is a pulse-width protocol, and pulse widths are what PIO's instructions control directly.
+
+\section{Why the gap appears where it does}
+
+A protocol costs a PIO program little when its bits go onto the wire unchanged: a UART or SPI byte is shifted out as it is. It costs a lot when the wire is a function of the bits: NRZI depends on the previous level, a stuffed bit on the last six, a CRC on every bit so far, an ACK on whether the CRC matched. PIO has two scratch registers and little arithmetic (decrement, compare, invert, bit-reverse), so that state lives in C, and the C must run fast enough for the line. ProEm keeps exactly that state in hardware (the codec's level and stuffing count, the CRC register, the reply unit), which is why its program length hardly grows with the protocol: UART is 5 instructions, USB with CRC and handshake 12 or 13.
+
+\section{What ProEm gives up}
+
+\begin{itemize}
+\item \textbf{Generality.} PIO drives video, and protocols nobody has written down; ProEm drives frames its blocks can describe. LED strips sit in between: ProEm drives them, with the host doing the pulse shaping, where PIO does it itself. Section ``Adding a protocol after fabrication'' of the README lists what fits.
+\item \textbf{Clock.} ProEm runs at 50\,MHz; an RP2040 runs its PIO at up to 125\,MHz or more, so PIO resolves edges more finely (ProEm's 10BASE-T half bits are 40 and 60\,ns for this reason).
+\item \textbf{CRC width.} ProEm's CRC unit is at most 16 bits, so Ethernet's CRC-32 is the host's job, as it is for PIO.
+\item \textbf{Host link.} A ProEm program and its data cross a link; for 10 Mbit/s Ethernet that needs the quad-SPI link and a host that keeps up.
+\item \textbf{Silicon.} ProEm is 36,629 cells filling 8 $\times$ 4 Tiny Tapeout tiles; it is a chip for protocols, where PIO is a peripheral on a microcontroller.
+\end{itemize}
+
+\section{Sources}
+
+\begin{itemize}
+\item Raspberry Pi, \sig{pico-examples}, \url{https://github.com/raspberrypi/pico-examples}, directories \sig{pio/uart\_tx}, \sig{pio/uart\_rx}, \sig{pio/spi}, \sig{pio/i2c}, \sig{pio/manchester\_encoding}, \sig{pio/ws2812}. BSD-3-Clause.
+\item sekigon-gonnoc, \sig{Pico-PIO-USB}, \url{https://github.com/sekigon-gonnoc/Pico-PIO-USB}, \sig{src/}. MIT. Its README gives its use as one PIO, three state machines and 32 instructions.
+\item kingyoPiyo, \sig{Pico-10BASE-T}, \url{https://github.com/kingyoPiyo/Pico-10BASE-T}, \sig{src/}. MIT.
+\item Kevin O'Connor, \sig{can2040}, \url{https://github.com/KevinOConnor/can2040}, \sig{src/can2040.c}. GPL-3.0; counted, not quoted.
+\item ProEm: \sig{sim/t\_uart.cpp}, \sig{t\_ws2812.cpp}, \sig{t\_spi.cpp}, \sig{t\_i2c.cpp}, \sig{t\_crc.cpp}, \sig{t\_ethernet\_tx.cpp}; the instruction set document for every field.
+\end{itemize}
+
+\end{document}

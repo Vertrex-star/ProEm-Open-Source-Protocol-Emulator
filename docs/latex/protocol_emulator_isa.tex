@@ -26,6 +26,7 @@
 \newcommand{\vseventhree}{\textcolor{sevenc}{\textsf{\small v0.7.3}}}
 \newcommand{\vsevenfour}{\textcolor{sevenc}{\textsf{\small v0.7.4}}}
 \newcommand{\vsevenfive}{\textcolor{sevenc}{\textsf{\small v0.7.5}}}
+\newcommand{\vsevensix}{\textcolor{sevenc}{\textsf{\small v0.7.6}}}
 \newcommand{\sig}[1]{\texttt{#1}}
 \setlist{itemsep=2pt,topsep=4pt}
 \setlength{\parskip}{4pt}
@@ -34,12 +35,12 @@
 \pagestyle{fancy}
 \fancyhf{}
 \lhead{\small Paul Vincent Bezzina \textbar{} ProEm - Open Source Protocol Emulator}
-\rhead{\small ISA draft v0.7.5}
+\rhead{\small ISA draft v0.7.6}
 \cfoot{\small\thepage}
 
-\title{ProEm Instruction Set\\\large Draft v0.7.5}
+\title{ProEm Instruction Set\\\large Draft v0.7.6}
 \author{Paul Vincent Bezzina}
-\date{11 December 2026}
+\date{13 December 2026}
 
 \begin{document}
 \maketitle
@@ -58,7 +59,7 @@ Everything in this document is implemented in the RTL and tested end to end at p
 \item \textbf{Link} (\sig{LINK}). The rate of the return UART; the instruction line sets its own rate from the first byte, \texttt{0x55}. \vsevenfour{} A strap at reset can select a quad-SPI host link instead, which carries the same instruction bytes and the same return messages four bits at a time in both directions at once (section~\ref{sec:qspi}).
 \end{enumerate}
 
-Tags show the version that added a feature: \new, \vfive, \vsix, \vseven, \vseventwo, \vseventhree, \vsevenfour, \vsevenfive. Section~\ref{sec:history} lists the changes in each version.
+Tags show the version that added a feature: \new, \vfive, \vsix, \vseven, \vseventwo, \vseventhree, \vsevenfour, \vsevenfive, \vsevensix. Section~\ref{sec:history} lists the changes in each version.
 
 \section{Frame chain recap}
 
@@ -486,7 +487,7 @@ Every input pin passes through a two-flop synchroniser and one more register bef
 \begin{bytefield}[bitwidth=2.4em]{8}
 \bitheader[endianness=big]{0-7}\\
 \begin{rightwordgroup}{byte 1}
-\bitbox{2}{\sig{DRIVE}} & \bitbox{1}{\sig{IDLE}} & \bitbox{1}{\sig{PAIR}} & \bitbox{1}{\sig{EOP}} & \bitbox{1}{\sig{I2C}} & \bitbox{1}{\sig{CSH}} & \bitbox{1}{\color{gray}r}
+\bitbox{2}{\sig{DRIVE}} & \bitbox{1}{\sig{IDLE}} & \bitbox{1}{\sig{PAIR}} & \bitbox{1}{\sig{EOP}} & \bitbox{1}{\sig{I2C}} & \bitbox{1}{\sig{CSH}} & \bitbox{1}{\sig{FWD}}
 \end{rightwordgroup}
 \end{bytefield}
 \end{center}
@@ -504,6 +505,7 @@ Field & Meaning \\
 \sig{EOP} & At the end of each frame send an end of packet: two bit times of SE0 then one of J on a pair (USB), or, on a single line, the line high: two bit times, or \vsevenfive{} on a Manchester line 10BASE-T's TP\_IDL, which starts at the end of the last bit (rising there after a final 0) and lasts three bit times. \\
 \sig{I2C} & With a generated clock (controller): send START before the first byte, Sr for a repeated-START entry, and STOP after each frame. \vfive{} With a SYNC clock on SCL (target): detect START, repeated START and STOP on \sig{LINE}'s \sig{PIN\_A} (SDA) and the clock pin (SCL); start driving a bit only after SCL falls, and release SDA after the falling edge that ends it. A STOP or repeated START ends a MAIN with \sig{WE} normally; anywhere else in a frame it aborts the frame. \\
 \sig{CSH} & Select output active high (0: active low, as SPI chip select). It is active from the frame's START until its last bit has gone out. \\
+\sig{FWD} & \vsevensix{} Forward: this chain's received data entries (length 1 to 8) go into the \emph{other} chain's host FIFO, as if the host had sent them as \sig{DATA}, instead of to the host. Statuses, CRC results and length-0 entries still go to the host. A host \sig{DATA} write to the other chain wins a clash; while the other chain's FIFO is full, or that chain is being cleared or halted, the entries wait in this chain's frame buffer. Section~\ref{sec:bridge}. \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -764,6 +766,38 @@ Every receive instruction names pin 6: \sig{LINE}, \sig{CLOCK}, \sig{START}, \si
 
 On the line it takes 58\,\textmu s: 72 bytes with the preamble and SFD, 40 clocks each, then TP\_IDL. Once the 20 preloaded entries are going out, the host must supply one \sig{DATA} every 40 clocks (0.8\,\textmu s), or the frame ends in an underrun; a byte crosses the quad-SPI link in 12 clocks, so the link can, but the host's own loop must too (on an RP2040, DMA into the PIO, or C). Tested in \sig{t\_ethernet\_tx} (frames of 64 to 1,518 bytes, timing measured, decoded by a software receiver at 0 and $\pm$100\,ppm and by chain B; the ARP exchange) and in cocotb through the Tiny Tapeout pins. Not yet tried against a network card.
 
+\subsection{A UART to SPI bridge without the host \vsevensix}\label{sec:bridge}
+
+With \sig{OUT} \sig{FWD} set, one chain's received data feeds the other chain's transmit, so a bridge runs on its own once both are loaded. Chain A receives UART at 115,200 baud on pin 2; chain B sends each byte on as an SPI frame (mode 0, MSB first, SCK at 6.25\,MHz). With plain \sig{RUN}, chain B starts a frame whenever an entry is waiting, so each forwarded byte becomes one SPI frame.
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Instruction & Bytes & Job \\
+\midrule
+\multicolumn{3}{@{}l}{\textit{Chain B: SPI controller, one byte per frame}} \\
+\sig{HALT}, \sig{CLEAR}, \sig{ORDER} & \texttt{88 98 69} & Stop, reset, MSB first \\
+\sig{LINE}, \sig{CLOCK} & \texttt{A8 00 00}, \texttt{B8 81 00 00 04} & NRZ on pin 0; SCK generated, 4 clocks per half period \\
+\sig{OUT}, \sig{START}, \sig{MAIN} & \texttt{D8 C0}, \texttt{18 80 00 00}, \texttt{38 40 00 08} & Push-pull; no start bits; write 8 bits \\
+\sig{RUN} & \texttt{78} & A frame whenever an entry is waiting \\
+\multicolumn{3}{@{}l}{\textit{Chain A: UART receive, forwarded}} \\
+\sig{HALT}, \sig{CLEAR}, \sig{ORDER} & \texttt{80 90 60} & Stop, reset, LSB first \\
+\sig{LINE}, \sig{CLOCK} & \texttt{A0 02 00}, \texttt{B0 40 00 01 B2} & NRZ on pin 2; ASYNC, 434 clocks per bit \\
+\sig{OUT} & \texttt{D0 01} & \sig{FWD}: received data to chain B \\
+\sig{START}, \sig{MAIN} & \texttt{10 01 02 00}, \texttt{30 02 00 08} & The start bit, then 8 data bits \\
+\sig{RUN} & \texttt{70} & Every character \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The host then only sees chain A's status \texttt{01} per character and chain B's per frame; it may still send its own \sig{DATA} to chain B, which go out between the forwarded bytes. Three rules decide what a bridge can do:
+\begin{itemize}
+\item \textbf{Entries are copied as they are.} The destination frame must take exactly what the source returns. Chain A's \sig{MAIN} reads 8 bits, not the stop bit: \sig{START} waits through the stop bit for the next start bit. A UART to UART bridge reads 9 bits instead, so the stop bit arrives as a second entry \texttt{\{1,1\}} and the destination's \sig{MAIN} of 9 bits sends it on.
+\item \textbf{No flow control on the line.} A UART sender cannot be told to wait. If the destination is slower, entries wait in the destination's 32-entry FIFO and then in the source's 64-entry frame buffer, which holds each character's data entry and its status, so about 64 characters fit; after that, frames report overflow (status bit 4). While the chain waits for room to store a status it is not armed, and a character that arrives then is not received at all and has no status of its own. A bridge should therefore run its destination at least as fast as its source on average, or keep bursts within that buffering.
+\item \textbf{Both directions.} Each chain has its own \sig{FWD}; with both set, A feeds B and B feeds A.
+\end{itemize}
+Tested in \sig{t\_forward} on both host links: this bridge with host bytes mixed in; a fast UART into chain B forwarded to a slow SPI on chain A (150 characters, about 8 times faster in than out: the first 66 delivered in order, then overflows reported, and no byte delivered twice or out of order); a UART to UART bridge at twice the rate; and the same receive with \sig{FWD} clear. \sig{formal/forward\_path} proves the forwarding logic.
+
 \subsection{I\textsuperscript{2}C target at address 0x42 \vfive}
 
 Chain A answers as a device at 0x42. SDA on pin 0, SCL on pin 1; the chain drives SDA open drain and never drives SCL. \sig{HDR 2} captures the R/W bit, \sig{HDR 3} sends the address ACK, and the branch turns MAIN into a writer (the controller reads) or a reader (the controller writes).
@@ -817,6 +851,10 @@ C7 id[10:3]   C2 id[2:0]   C7 data   72
 A lost arbitration stops the chip driving within the same bit and reports \texttt{C2}; the winning frame continues undisturbed on the line and can be received by the other chain. The arbitration test runs without bit stuffing. \vsix{} \sig{LINE} \sig{STUFF} = 5 with \sig{SANY} = 1 is now tested on its own: a CAN frame with stuffing is received, its CRC-15 checked, and the acknowledge driven into the ACK slot, both from a node model and chip to chip.
 
 \section{Version history}\label{sec:history}
+
+\subsection{v0.7.6 (13 December): chain-to-chain forwarding}
+
+\sig{OUT} bit 0, reserved until now, is \sig{FWD} (section~\ref{sec:bridge}): a chain's received data goes into the other chain's host FIFO instead of to the host, so a protocol bridge such as UART to SPI runs without the host relaying each byte. A new block, \sig{forward\_path}, sits between each chain's received entries and the return path; with \sig{FWD} clear it is plain wiring, which its proof shows, so every earlier program behaves exactly as before. No other instruction or field changes.
 
 \subsection{v0.7.5 (11 December): 10BASE-T transmit}
 
@@ -942,6 +980,7 @@ Known limits:
 \item The instruction link rate sets how fast \sig{DATA} can feed a fixed-timing line during a frame (about 1.2\,Mbaud UART at 7 clocks per bit on the UART link, about 16\,Mbit/s on quad SPI); faster lines must be preloaded or end with an underrun.
 \item A host entry waiting for the return link holds up the wire entries behind it; I\textsuperscript{2}C just stretches SCL, but a timed transmit would pause, and an I\textsuperscript{2}C target above 1\,MHz can answer late after a repeated START. The CRC and the reply are exempt: they reach the line codec directly.
 \item A generated clock needs \sig{DIV} $\ge$ 4, because input pins reach the logic three clocks late.
+\item \vsevensix{} A forwarding bridge has no flow control on the line: a source faster than its destination fills about 64 characters of buffering and then loses characters, as the \sig{FWD} rules in section~\ref{sec:bridge} describe.
 \item \vsevenfive{} 10BASE-T transmit needs the quad-SPI link and a host that sends one \sig{DATA} every 0.8\,\textmu s once the preloaded entries have gone; the host computes the FCS and sends the link pulses. It has been tested against models, not a network card.
 \end{enumerate}
 

@@ -124,7 +124,7 @@ B I_halt(){ return {op(8)}; }
 B I_clear(){ return {op(9)}; }
 B I_line(unsigned code,int pina,int stuff=0,int pinb=0,int inv=0,int sany=0,int bnd=0){ unsigned v=(code<<13)|(inv<<12)|(bnd<<11)|((pina&7)<<8)|(sany<<7)|((stuff&15)<<3)|(pinb&7); return {op(0xA),(v>>8)&0xFF,v&0xFF}; }
 B I_clock(unsigned src,unsigned div,int pin=0,int edge=0,int idle=0,int etk=0){ unsigned v=(src<<30)|(edge<<28)|(idle<<27)|((pin&7)<<24)|(etk<<22)|(div&0x3FFFFF); return {op(0xB),(v>>24)&0xFF,(v>>16)&0xFF,(v>>8)&0xFF,v&0xFF}; }
-B I_out(int drive,int idle=0,int pair=0,int eop=0,int i2c=0,int cshigh=0){ return {op(0xD),(unsigned)((drive<<6)|(idle<<5)|(pair<<4)|(eop<<3)|(i2c<<2)|(cshigh<<1))}; }
+B I_out(int drive,int idle=0,int pair=0,int eop=0,int i2c=0,int cshigh=0,int fwd=0){ return {op(0xD),(unsigned)((drive<<6)|(idle<<5)|(pair<<4)|(eop<<3)|(i2c<<2)|(cshigh<<1)|fwd)}; }
 B I_link(unsigned div){ return {op(0xE),(div>>8)&0xFF,div&0xFF}; }
 // DATA_MARK tags a DATA opcode (the only instruction that writes the host FIFO) for the quad-SPI host's flow control; it is
 // never sent.

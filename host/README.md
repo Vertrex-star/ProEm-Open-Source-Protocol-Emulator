@@ -192,3 +192,13 @@ hardware. First, after the first 20 entries the host must keep up with the line,
 `qspi_rp2040.py` is far too slow and the frame would end in an underrun. Second, the pins need
 a line driver and magnetics to transmit, and a differential receiver (an RS-422 receiver or a
 comparator) and magnetics to receive. This has not been tried with a network card.
+
+## Forwarding: bridges without the host (v0.7.6)
+
+`out(ch, drive, ..., fwd=1)` sets `OUT` bit 0 on a chain: the data entries it receives go into the
+other chain's host FIFO instead of to the host, so a write frame there sends them on. The host
+still gets the receiving chain's statuses. A UART to SPI bridge is two programs and then nothing;
+the README and the ISA document give the bytes, and `test/test.py` (`test_uart_to_spi_bridge`)
+runs it through the Tiny Tapeout pins. Two rules: entries are copied as they are, so the
+destination frame must take exactly what the source returns; and there is no flow control on the
+line, so a source faster than its destination loses characters once about 64 are buffered.

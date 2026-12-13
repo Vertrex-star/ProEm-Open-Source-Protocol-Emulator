@@ -1,0 +1,28 @@
+[tasks]
+prove
+prove_chip
+cover
+
+[options]
+prove: mode prove
+prove_chip: mode prove
+cover: mode cover
+cover: depth 12
+
+[engines]
+prove: abc pdr
+prove_chip: abc pdr
+cover: smtbmc yices
+
+[script]
+read -formal host_fifo.sv forward_path.sv forward_path_formal.sv
+prove_chip: chparam -set DEPTH 32 forward_path_formal
+prep -top forward_path_formal
+memory_map
+flatten
+opt -fast
+
+[files]
+../src/primitives/host_fifo.sv
+../src/core/forward_path.sv
+forward_path_formal.sv

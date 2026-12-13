@@ -29,6 +29,7 @@ PROJECT_SOURCES = primitives/frame_buffer.sv \
 	core/line_codec.sv \
 	core/entry_dispatch.sv \
 	core/control_unit.sv \
+	core/forward_path.sv \
 	core/return_path.sv \
 	core/emulator_channel.sv \
 	top/protocol_emulator.sv \

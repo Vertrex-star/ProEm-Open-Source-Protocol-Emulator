@@ -28,12 +28,12 @@
 \pagestyle{fancy}
 \fancyhf{}
 \lhead{\small Paul Vincent Bezzina \textbar{} ProEm - Open Source Protocol Emulator}
-\rhead{\small Design reference v1.4}
+\rhead{\small Design reference v1.5}
 \cfoot{\small\thepage}
 
 \title{ProEm: Protocol Emulator ASIC\\\large Design Reference}
 \author{Paul Vincent Bezzina}
-\date{11 December 2026}
+\date{13 December 2026}
 
 \begin{document}
 \maketitle
@@ -47,9 +47,9 @@ System clock & 50\,MHz \\
 Channels & 2 independent protocol channels, A and B \\
 Host link & UART in (auto-baud), UART out (rate set by \sig{LINK}); or, chosen by a strap at reset (v0.7.4), quad SPI: 4 bits in and 4 out per SCK cycle, SCK up to clk/6 \\
 Standards verified & UART, SPI (controller in all four modes, and target), I\textsuperscript{2}C (controller and target), PS/2, 10BASE-T receive and transmit (v0.7.5), Manchester transmit, USB low speed receive and transmit with CRC and handshake, SWD-style acknowledge handling, CAN with bit stuffing, arbitration, CRC-15 and acknowledge, and 16 more in the \emph{Standards Programming Guide} (RS-485 to RC5 infrared) \\
-Logic & 26,926 cells after synthesis, 36,629 after place and route (50.1\,\% of the core), v0.7.5 layout \\
+Logic & 26,926 cells after synthesis, 36,629 after place and route (50.1\,\% of the core), v0.7.5 layout; v0.7.6 adds the forwarding block and must be laid out again \\
 Timing & met at all three corners after routing; 3.91\,ns setup slack at 1.08\,V, 125\,$^\circ$C (62\,MHz); gate-level tests 9 of 9 on the routed netlist \\
-Instruction set & ISA v0.7.5 (separate document: \emph{ProEm Instruction Set}) \\
+Instruction set & ISA v0.7.6 (separate document: \emph{ProEm Instruction Set}) \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -202,6 +202,10 @@ Manchester & L 2H 2L H L 2H L \\
 \paragraph{Read-back check and cancel.} While sending, the codec compares the pad it drives (read back on \sig{LINE}'s \sig{PIN\_A}) with the level it wants, in the middle of each bit. A difference is passed to the branch unit (CAN-style arbitration). On a cancel the encoder drops its current and next entry, releases the line and counts the dropped entries as sent.
 
 \paragraph{Outputs.} \sig{DRIVE} is off after reset, push-pull while sending, open drain, or push-pull always (with an idle level, for a UART line). The pair output carries the complement. The select output is active from the frame's START until its last bit has gone out.
+
+\subsection{Forwarding (\sig{forward\_path}) \textnormal{(v0.7.6)}}
+
+Two copies sit between the channels and the return path, one per direction. Each takes one channel's received entries (valid, length, value, ready) and, when that channel's \sig{OUT} bit 0 (\sig{FWD}) is set, writes data entries of length 1 to 8 into the \emph{other} channel's host FIFO instead of offering them to the return path; statuses, CRC results and length-0 entries still go to the return path. The block is combinational: a forward write happens in the clock the entry is handed over, only if the host is not writing \sig{DATA} to that FIFO in the same clock, the FIFO is not full, and the destination channel is not being cleared or halted (\sig{HALT} flushes the FIFO). Otherwise the source's ready stays low and the entry waits in the source's frame buffer, exactly as it would for a busy return link. With \sig{FWD} clear the block is wiring: the return path sees the channel's entries, and the FIFO sees the host's writes, unchanged. Link events still count only the host's own writes to a full FIFO.
 
 \subsection{Return path (\sig{return\_path}, \sig{uart\_tx})}
 
@@ -370,6 +374,7 @@ Test & What it checks & Result \\
 \sig{t\_ps2} & Four keys with parity and stop bits at two clock rates & Pass \\
 \sig{t\_ethernet} & Manchester line timed in nanoseconds with $\pm$3\,ns jitter and random phase at 50 and 60\,MHz; all broadcast frames intact and CRC checked, other addresses rejected; a 64-byte frame reported as overflow & Pass \\
 \sig{t\_manchester} & Manchester transmit at 6 and 10 clocks per bit, decoded by the other channel; end-of-frame idle and release & Pass \\
+\sig{t\_forward} & v0.7.6, both links: UART received on channel A forwarded to SPI on channel B with host bytes mixed in; a fast UART into channel B forwarded to a slow SPI on channel A (150 characters: the first 66 in order, then overflow reported, nothing duplicated or reordered); UART to UART at twice the rate; forwarding off & Pass \\
 \sig{t\_ethernet\_tx} & v0.7.5, over quad SPI: 10BASE-T transmit at 5 clocks per bit, frames of 64 to 1,518 bytes read back by the other channel and by a software receiver with its clock at 0 and $\pm$100\,ppm; bit and edge timing, edges 8.0 and 8.5 bit times apart within $\pm$10\,ns, the complement on the pair pin, TP\_IDL of 320 and 380\,ns; a link pulse between frames; an ARP request on pin 6 answered with a reply built by the host & Pass \\
 \sig{t\_usb} & Receive with stuffing at 33.33 clocks per bit; SE1 and missing stuff bit abort with line error; transmit decoded by a model, end of packet SE0 SE0 J then released; channel B transmit looped into channel A receive & Pass \\
 \sig{t\_random} & 1,800 random programs (6 seeds $\times$ 150, both bit orders): 0--6 headers, fields of 1--8 bits, capture on and off, random data, mismatches, splits across frames & Pass \\
@@ -404,7 +409,7 @@ Test & What it checks & Result \\
 
 \paragraph{Further checks.} The verification report (\sig{docs/verification\_report.pdf}) records the sixteen formal proofs, the mutation testing and the v0.7.2 corrections, and keeps the full sign-off of v0.7.1; the toolchain guide explains how to run each check.
 \begin{itemize}
-\item \textbf{Formal proofs.} Seventeen proofs with SymbiYosys, for every input sequence and with no depth limit, cover every block: the host UART receiver and transmitter, the quad-SPI target (v0.7.4), the control unit (against a second decoder written from the ISA), the return path, the entry dispatcher with the frame buffer, the host FIFO, the line codec's entry accounting and output enables, the branch unit, the CRC unit, and every counter of the frame chain (START, headers, MAIN, END, router, watchdog). Mutation testing measures how much each proof catches. The verification report gives the details, the assumptions each proof rests on, and what is left to simulation.
+\item \textbf{Formal proofs.} Eighteen proofs with SymbiYosys, for every input sequence and with no depth limit, cover every block: the host UART receiver and transmitter, the quad-SPI target (v0.7.4), the control unit (against a second decoder written from the ISA), the return path, the entry dispatcher with the frame buffer, the host FIFO, the line codec's entry accounting and output enables, the branch unit, the CRC unit, every counter of the frame chain (START, headers, MAIN, END, router, watchdog), and (v0.7.6) the forwarding block in front of a real host FIFO. Mutation testing measures how much each proof catches. The verification report gives the details, the assumptions each proof rests on, and what is left to simulation.
 \item \textbf{Lint.} Verilator with every warning on (\sig{scripts/lint.sh}) is clean; 13 reviewed waivers are recorded in \sig{lint/waivers.vlt}. There are no combinational loops (Yosys \sig{check -assert}).
 \item \textbf{Second simulator and coverage.} Every pin-level test also runs on a Verilator model, which reports 98.7\,\% line and branch coverage over the whole regression (\sig{scripts/coverage.sh}).
 \item \textbf{Independent decode.} The waveforms of the standards tests are decoded by sigrok's protocol decoders and checked against independently computed bytes: 30 of 30 pass (\sig{scripts/\allowbreak sigrok\_check.py}).
@@ -540,6 +545,7 @@ The UART link is on the Tiny Tapeout UART pins, \sig{ui[3]} and \sig{uo[4]}, whi
 \item \textbf{JTAG with TDI and TDO in one scan.} JTAG runs on both chains (TMS and TCK from chain A, TDI or TDO on chain B), so a scan either sends TDI or captures TDO with TDI held at 1. Both together need a third stream; a second output stream on chain A's pair pin would provide it.
 \item \textbf{Not supported yet.} Clock stretching as an I\textsuperscript{2}C target; a \emph{loop} action for \sig{BRANCH} (repeat a block without the host); a CRC over Manchester lines with a reply gap (the gap needs a non-Manchester timed line).
 \item \textbf{I\textsuperscript{2}C target speed.} Tested up to 1\,MHz SCL. Faster, the ACK after a repeated START can be late, because the previous frame's status entry must first reach the return link (head-of-line blocking).
+\item \textbf{Forwarding has no flow control on the line} (v0.7.6). A forwarding source faster than its destination fills the destination's 32-entry FIFO and then its own 64-entry frame buffer, which holds each character's status as well as its data, so about 64 characters; then frames report overflow. While a channel waits for room to store a status it is not armed, so a character arriving then is not received and has no status of its own: the overflow bit marks frames that lost entries, not characters never received. This is the frame chain's existing behaviour under any back-pressure, a slow return link included; forwarding makes it easier to reach.
 \item \textbf{Reset.} \sig{CLEAR} resets a channel through its asynchronous reset (\sig{rst\_n \&\& !clear}), driven from a control-unit flip-flop.
 \end{enumerate}
 
@@ -552,7 +558,7 @@ Folder or file & Content \\
 \midrule
 \sig{info.yaml} & Tiny Tapeout project file: title, tile count, source list, pin names \\
 \sig{src/top/} & \sig{tt\_um\_vertrex\_star\_proem.sv} (Tiny Tapeout top level and pin map), \sig{protocol\_emulator.sv} (chip core) and \sig{protocol\_emulator\_inst.sv} (instantiation template) \\
-\sig{src/core/} & \sig{emulator\_channel}, \sig{control\_unit}, \sig{line\_codec}, \sig{entry\_dispatch}, \sig{return\_path} \\
+\sig{src/core/} & \sig{emulator\_channel}, \sig{control\_unit}, \sig{line\_codec}, \sig{entry\_dispatch}, \sig{forward\_path}, \sig{return\_path} \\
 \sig{src/core/frame\_chain/} & \sig{frame\_chain} and its blocks: \sig{first\_counter}, \sig{header\_counter}, \sig{start\_router}, \sig{branch\_unit}, \sig{crc\_unit}, \sig{main\_counter}, \sig{end\_counter}, \sig{watchdog} \\
 \sig{src/primitives/} & Reusable building blocks: \sig{uart\_rx}, \sig{uart\_tx}, \sig{host\_fifo}, \sig{frame\_buffer} \\
 \sig{src/files.f} & File list in compile order, used by the scripts \\
@@ -560,7 +566,7 @@ Folder or file & Content \\
 \sig{test/} & cocotb test bench (\sig{tb.v}, \sig{test.py}) for the RTL and the gate-level netlist \\
 \sig{sim/} & Test bench \sig{bench.h} and the 16 tests \sig{t\_*.cpp} \\
 \sig{sim/verilator/} & Adapter that runs the same tests on a Verilator model, for coverage \\
-\sig{formal/} & Formal harnesses and \sig{.sby} files for seventeen proofs \\
+\sig{formal/} & Formal harnesses and \sig{.sby} files for eighteen proofs \\
 \sig{lint/} & \sig{waivers.vlt}, the reviewed Verilator warnings \\
 \sig{scripts/} & \sig{run.sh} (every test, then synthesis), \sig{lint.sh}, \sig{coverage.sh}, \sig{sigrok\_check.py}, \sig{formal.sh}, \sig{synth\_ihp.sh} (IHP cell count and area), \sig{sta.sh} (timing estimate), \sig{docs.sh} (builds these PDFs) \\
 \sig{host/} & Python host library and its README \\
