@@ -28,8 +28,8 @@
   "PL_RESIZER_SETUP_SLACK_MARGIN": 3.0,
   "GRT_RESIZER_SETUP_SLACK_MARGIN": 3.0,
 
-  "//": "Do not call the router during global placement: OpenROAD 26.4 stopped there with GRT-0010 on GitHub",
-  "PL_ROUTABILITY_DRIVEN": 0,
+  "//": "Keep I/O pad cells out of the logic: Yosys 0.71 (LibreLane 3.1.0rc1) used two as buffers, which cannot be placed",
+  "EXTRA_EXCLUDED_CELLS": ["sg13cmos5l_IOPad*"],
 
   "//": "Repair setup again after global routing, once the hold buffers are in, at every corner",
   "RUN_POST_GRT_RESIZER_TIMING": 1,
