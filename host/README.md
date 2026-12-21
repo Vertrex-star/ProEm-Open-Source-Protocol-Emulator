@@ -114,6 +114,46 @@ For channel B use `ch=1`; the data goes out on `uio[3]`. The cocotb test
 `test_send_uart_A0000` in `test/test.py` runs exactly this and checks the pin with a UART
 receiver model.
 
+## Assembler
+
+[proem_asm.py](proem_asm.py) turns a text program into instruction bytes. One line is one instruction, in
+order; nothing is added. [examples/](examples/) has twelve programs.
+
+```sh
+python3 proem_asm.py examples/can_tx.pasm             # each instruction: its bytes and what they mean
+python3 proem_asm.py examples/can_tx.pasm --hex       # just the bytes
+python3 proem_asm.py examples/can_tx.pasm -o can.bin  # to a file, ready to send
+```
+
+```python
+import proem_asm
+s.write(bytes(proem_asm.assemble_file("examples/can_tx.pasm")))
+```
+
+`CHANNEL A` or `CHANNEL B` names the channel for the lines after it. `#` starts a comment. Numbers can be
+`12`, `0x0C` or `0b1100`. A word it does not know, a missing field or a value out of range stops it with the
+file and line. Fields in brackets are optional.
+
+| Line | Fields |
+| --- | --- |
+| `ORDER` | `lsb` or `msb` |
+| `LINE` | `nrz`, `nrzi`, `nrzi_pair`, `manchester` or `thomas`; `pin=` [`pair_pin=`] [`stuff=`] [`any`: stuff after equal bits, not ones] [`invert`] [`boundary`] |
+| `CLOCK` | `async`, `recover` or `generate` with `rate=` (Hz) or `div=`, or `sync`; [`pin=`] [`edge=rising`, `falling`, `both`] [`idle_high`] [`end_tick=bit`, `clock`, `middle`] |
+| `OUT` | `off`, `sending`, `open_drain` or `always`; [`idle_high`] [`pair`] [`eop`] [`i2c`] [`select_high`] [`forward`] |
+| `START` | `read` or `write`, value, `bits=` (0: no value) [`pin=`] [`capture`] |
+| `HDR n` | `read` or `write`, value or `any`, `bits=` [`on_read` or `on_write`] [`capture`] [`restart`] [`seek`] |
+| `MAIN` | `read`, `write` or `follow`; `bits=` or `until_end` [`pin=`] [`ack`] [`restart`] |
+| `END` | pattern, `bits=` `pin=` [`pair_pin=`] [`invert`] [`error`: both lines high aborts] |
+| `BRANCH n` | `start` or `hdr1` to `hdr6` with `value=` [`mask=`], or `mismatch`, `crc`, `off`; `hit=` [`miss=`] `keep`, `read`, `write`, `abort` |
+| `CRCA`, `CRCB` | `bits=` `poly=` [`from=start`, `hdr1`..., `main`] [`ones`]; then `check`, `append` [`invert`] [`residue=`] [`bytes`] [`span`], or `off` |
+| `REPLY` | `good`, `bad` or `always`, pattern, `bits=` [`gap=`]; or `off` |
+| `DATA` | bytes, `value:bits` for shorter entries, `"text"`; several on a line |
+| `RUN`, `WDOG`, `LINK` | [`read` or `write`]; a limit in clocks; `rate=` or `div=` |
+| `HALT`, `CLEAR`, `NOP` | none |
+
+`PIN` fields count the `uio` pads. Channel A drives data on 0, pair on 1 and clock on 2; channel B on 3, 4 and 5.
+`python3 test_asm.py` checks the assembler and the examples without a simulator.
+
 ## Other protocols
 
 The same pattern covers every standard: fixed parts of a frame (addresses, commands, sync

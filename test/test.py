@@ -340,6 +340,7 @@ import os
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "host"))
 import proem_host as ph
+import proem_asm
 
 
 async def uart_receiver(dut, pin, clocks_per_bit, heard):
@@ -585,3 +586,198 @@ async def test_uart_to_spi_bridge(dut):
     assert got == sent, "every UART byte must come out of chain B as an SPI byte, in order"
     assert not [v for (n, v) in link.got[0] if n == 8], "forwarded data must not also go to the host"
     assert link.status[0] == [1] * len(sent), f"chain A statuses {link.status[0]}"
+
+
+# Example programs (host/examples/*.pasm): assembled here, sent through the pins, and decoded from the pads.
+EXAMPLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "host", "examples")
+
+
+def example(name):
+    return proem_asm.assemble_file(os.path.join(EXAMPLES, name + ".pasm"))
+
+
+async def record(dut, out):
+    """One (uio_out, uio_oe, uo_out) sample per clock."""
+    while True:
+        await RisingEdge(dut.clk)
+        out.append((int(dut.uio_out.value), int(dut.uio_oe.value), int(dut.uo_out.value)))
+
+
+async def run_example(dut, link, name, clocks):
+    """Send an example, record the pads for a number of clocks after it, then stop both channels."""
+    program = example(name)
+    trace = []
+    task = cocotb.start_soon(record(dut, trace))
+    await link.send(program)
+    await ClockCycles(dut.clk, clocks)
+    task.cancel()
+    await link.quiet()
+    status = [list(link.status[0]), list(link.status[1])]
+    got = [list(link.got[0]), list(link.got[1])]
+    await link.send(ph.halt(0) + ph.clear(0) + ph.halt(1) + ph.clear(1))
+    await ClockCycles(dut.clk, 200)
+    await link.quiet()
+    link.status, link.got = [[], []], [[], []]
+    return trace, got, status
+
+
+def pack(bits, msb):
+    return [sum(b << (7 - k if msb else k) for k, b in enumerate(bits[i:i + 8])) for i in range(0, len(bits) - 7, 8)]
+
+
+def sample_bits(levels, first, div, n):
+    return [levels[first + div * k + div // 2] for k in range(n)]
+
+
+def destuff(bits, n, any_level):
+    """Remove the bit after every n equal bits (n ones when any_level is off), checking that it is the opposite one."""
+    out, wire = [], []
+    for b in bits:
+        last = wire[-n:]
+        due = len(last) == n and len(set(last)) == 1 and (any_level or last[0] == 1)
+        wire.append(b)
+        if due:
+            assert b != last[0], "stuff bit missing"
+        else:
+            out.append(b)
+    return out
+
+
+@cocotb.test()
+async def test_assembled_examples_transmit(dut):
+    link = await power_on(dut)
+
+    trace, _, status = await run_example(dut, link, "uart_tx", 14000)
+    line = [o & 1 if oe & 1 else 1 for o, oe, _ in trace]
+    text, i = [], 0
+    while i + 4340 < len(line):
+        if line[i] == 0:
+            bits = sample_bits(line, i, 434, 10)
+            assert bits[0] == 0 and bits[9] == 1, "start or stop bit"
+            text += pack(bits[1:9], 0)
+            i += 4340 - 217
+        i += 1
+    assert bytes(text) == b"Hi!" and status[0] == [1, 1, 1], f"uart_tx: {text} {status}"
+
+    trace, _, status = await run_example(dut, link, "spi_controller", 600)
+    bits = [b[0] & 1 for a, b in zip(trace, trace[1:]) if not (a[0] >> 2) & 1 and (b[0] >> 2) & 1 and not (b[2] >> 6) & 1]
+    assert pack(bits, 1) == [0xA5, 0x3C] and len(bits) == 16 and status[0] == [1], f"spi_controller: {bits} {status}"
+
+    trace, _, status = await run_example(dut, link, "ws2812", 5000)
+    line = [o & oe & 1 for o, oe, _ in trace]
+    rises = [k for k in range(1, len(line)) if line[k] and not line[k - 1]]
+    widths = [line.index(0, k) - k for k in rises]
+    assert set(widths) == {20, 40}, f"ws2812 pulse widths {set(widths)}"
+    assert pack([int(w == 40) for w in widths], 1) == [0x00, 0xFF, 0x00] and status[0] == [1], f"ws2812: {widths}"
+
+    trace, _, status = await run_example(dut, link, "usb_ls_tx", 3500)
+    first = next(k for k, s in enumerate(trace) if (s[1] >> 3) & 1)
+    pairs = []
+    for k in range(first + 16, len(trace), 33):
+        if not (trace[k][1] >> 3) & 1:
+            break
+        pairs.append(((trace[k][0] >> 3) & 1, (trace[k][0] >> 4) & 1))
+    end = pairs.index((0, 0))
+    assert pairs[end:end + 3] == [(0, 0), (0, 0), (0, 1)], f"USB end of packet {pairs[end:]}"
+    level, bits = 0, []
+    for dp, dm in pairs[:end]:
+        assert dp != dm
+        bits.append(int(dp == level))
+        level = dp
+    sent = destuff(bits, 6, False)
+    assert pack(sent, 0)[:6] == [0x80, 0x4B, 0xFF, 0xFF, 0x7E, 0x00] and len(sent) == 64, f"usb_ls_tx: {pack(sent, 0)}"
+    assert ph.crc_wire(sent[16:], 16, 0x8005, 1) == 0x800D and status[1] == [1], "USB CRC-16 residue"
+
+    trace, _, status = await run_example(dut, link, "can_tx", 3500)
+    line = [0 if oe & 1 and not o & 1 else 1 for o, oe, _ in trace]
+    first = line.index(0)
+    raw, sent = [], []
+    for k in range(60):  # start of frame, 26 bits, CRC-15 = 42 bits before stuffing
+        raw.append(line[first + 50 * k + 25])
+        sent = destuff(raw, 5, True)
+        if len(sent) == 42:
+            break
+    want = [0] + [(0x123 >> k) & 1 for k in range(10, -1, -1)] + [0, 0, 0, 0, 0, 0, 1] + [(0x5A >> k) & 1 for k in range(7, -1, -1)]
+    assert sent[:27] == want, f"can_tx: {sent}"
+    assert ph.crc_wire(sent, 15, 0x4599) == 0 and status[0] == [1], f"CAN CRC-15, status {status}"
+
+
+@cocotb.test()
+async def test_assembled_examples_receive(dut):
+    link = await power_on(dut)
+
+    async def uart_in(text, div):
+        for c in text:
+            for v in [0] + [(c >> k) & 1 for k in range(8)] + [1]:
+                dut.ext_in.value = 0xFF if v else 0xFB
+                await ClockCycles(dut.clk, div)
+
+    dut.ext_in.value = 0xFF
+    program = example("uart_rx")
+    await link.send(program)
+    await ClockCycles(dut.clk, 500)
+    await uart_in(b"ok", 434)
+    await ClockCycles(dut.clk, 500)
+    await link.quiet()
+    assert link.got[0] == [(8, 0x6F), (1, 1), (8, 0x6B), (1, 1)] and link.status[0] == [1, 1], f"uart_rx: {link.got[0]}"
+    link.status, link.got = [[], []], [[], []]
+
+    trace = []
+    await link.send(example("uart_to_spi"))
+    task = cocotb.start_soon(record(dut, trace))
+    await uart_in(b"SPI", 434)
+    await ClockCycles(dut.clk, 1000)
+    task.cancel()
+    await link.quiet()
+    bits = [(b[0] >> 3) & 1 for a, b in zip(trace, trace[1:]) if not (a[0] >> 5) & 1 and (b[0] >> 5) & 1 and not (b[2] >> 7) & 1]
+    assert bytes(pack(bits, 1)) == b"SPI", f"uart_to_spi: {pack(bits, 1)}"
+    assert not link.got[0] and link.status[0] == [1, 1, 1], f"the host sees statuses only: {link.got[0]} {link.status[0]}"
+    await link.send(ph.halt(0) + ph.clear(0) + ph.halt(1) + ph.clear(1))
+    await ClockCycles(dut.clk, 200)
+    await link.quiet()
+    link.status, link.got = [[], []], [[], []]
+
+    # An I2C register device at 0x48 on SDA uio[0] and SCL uio[2]: records what it is sent, answers reads with 0xC3, 0x19.
+    seen = []
+
+    async def device():
+        reply, sda_low = [0xC3, 0x19], False
+        prev = (1, 1)
+        bits, sending, count = [], None, -1
+        while True:
+            await RisingEdge(dut.clk)
+            o, oe = int(dut.uio_out.value), int(dut.uio_oe.value)
+            scl = 0 if (oe >> 2) & 1 and not (o >> 2) & 1 else 1
+            sda = 0 if (oe & 1 and not o & 1) or sda_low else 1
+            if scl and prev[1] and sda != prev[0]:
+                seen.append("P" if sda else "S")
+                bits, sending, count = [], None, -1
+            elif scl and not prev[1]:
+                bits.append(sda)
+                if len(bits) == 8 and sending is None:
+                    seen.append(pack(bits, 1)[0])
+                if len(bits) == 9:
+                    if sending is None:
+                        if seen[-1] == 0x91:
+                            sending, count = list(reply), 0
+                    else:
+                        seen.append("N" if sda else "A")
+                        sending = None if sda else sending[1:]
+                        count = 0
+                    bits = []
+            elif not scl and prev[1]:
+                if sending:
+                    sda_low = len(bits) < 8 and not (sending[0] >> (7 - len(bits))) & 1
+                else:
+                    sda_low = len(bits) == 8 and seen[-1] in (0x90, 0x05, 0x91)
+                dut.ext_in.value = 0xFE if sda_low else 0xFF
+            prev = (sda, scl)
+
+    task = cocotb.start_soon(device())
+    await link.send(example("i2c_register"))
+    await ClockCycles(dut.clk, 30000)
+    await link.quiet()
+    task.cancel()
+    dut._log.info(f"I2C device saw {seen}; host got {link.got[0]}, status {link.status[0]}")
+    assert seen == ["S", 0x90, 0x05, "S", 0x91, "A", "N", "P"], f"i2c_register: device saw {seen}"
+    assert [v for n, v in link.got[0] if n == 8] == [0xC3, 0x19] and link.status[0] == [1], f"i2c_register: {link.got[0]} {link.status[0]}"

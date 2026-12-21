@@ -1,7 +1,7 @@
 # =============================================================================
 # Project: ProEm - Open Source Protocol Emulator
 # File: host/proem_disasm.py
-# Type: Host tool (turns ISA v0.7.1 instruction bytes back into readable text)
+# Type: Host tool (turns ISA v0.7.6 instruction bytes back into readable text)
 # Author: Jeffrey Chan
 # Language: Python
 # Description:
@@ -270,13 +270,14 @@ def _clock(n, ops):
 
 
 def _out(n, ops):
-    # proem_host.out(): DRIVE(7:6) IDLE(5) PAIR(4) EOP(3) I2C(2) CSH(1)
+    # proem_host.out(): DRIVE(7:6) IDLE(5) PAIR(4) EOP(3) I2C(2) CSH(1) FWD(0), FWD from v0.7.6
     drive = (ops[0] >> 6) & 0x3
     idle = (ops[0] >> 5) & 1
     pair = (ops[0] >> 4) & 1
     eop = (ops[0] >> 3) & 1
     i2c = (ops[0] >> 2) & 1
     csh = (ops[0] >> 1) & 1
+    fwd = ops[0] & 1
     drives = {0: "off", 1: "push-pull while sending", 2: "open drain", 3: "push-pull always"}
     text = drives[drive]
     if drive == 3:
@@ -289,6 +290,8 @@ def _out(n, ops):
         text += ", I2C conditions"
     if csh:
         text += ", select active high"
+    if fwd:
+        text += ", received data to the other channel"
     return text
 
 

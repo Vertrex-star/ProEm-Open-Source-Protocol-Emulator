@@ -30,9 +30,9 @@
 \rhead{\small Verification report}
 \cfoot{\small\thepage}
 
-\title{ProEm: Verification Report\\\large ISA v0.7.3, second edition}
+\title{ProEm: Verification Report\\\large ISA v0.7.6, second edition}
 \author{Paul Vincent Bezzina}
-\date{26 November 2026, revised 13 December 2026}
+\date{26 November 2026, revised 21 December 2026}
 
 \begin{document}
 \maketitle
@@ -43,7 +43,9 @@ The first edition of this report (17 October) signed off v0.7.1: lint, synthesis
 
 \textbf{Revised for v0.7.2.} Following these findings, v0.7.2 fixes five of the seven in the RTL; the other two need no change (Section~\ref{sec:fixes}). Every proof was re-run on v0.7.2, the UART transmitter's proof now lets the divider change on any clock, the receiver is proved from 1 clock per bit, and the full pin-level regression passes, with two new checks. The project now uses 8 $\times$ 4 tiles. The \sig{gds} workflow built that layout on 27 November, and rebuilt it the same day after the host UART moved to the Tiny Tapeout UART pins: 26,069 cells at 32.4\,\% utilisation, timing met at every corner with 4.76\,ns of setup slack at the slow corner, DRC, antenna and LVS clean, and the gate-level tests pass on it (figures in \sig{gds/README.md}). The place-and-route results in Part~\ref{part:signoff} are those of v0.7.1 at 6 $\times$ 4.
 
-\textbf{Revised for v0.7.6.} v0.7.6 adds chain-to-chain forwarding (Section~\ref{sec:v076}): \sig{OUT} bit 0 sends a chain's received data into the other chain's transmit FIFO, so a bridge such as UART to SPI runs without the host. A new combinational block does it; its proof shows it is plain wiring when forwarding is off, so earlier programs behave exactly as before, and every test on both links, all eighteen proofs, lint and the cocotb suite pass. The new test also exposed an existing behaviour under back-pressure: a character that arrives while a chain waits for room for a status is not received and is not reported on its own. The layout must be rebuilt.
+\textbf{Revised again for v0.7.6 (21 December).} No RTL changed. The widest gap this report named, that nothing proved what the line codec sends or decodes, is closed for lines timed by the chip's bit timer: a new proof (Section~\ref{sec:codecdata}) follows the data through the codec in both directions, and catches all 29 faults planted for it, two of them real bugs that v0.7.5 fixed. The host tools gained an assembler, whose example programs run on the RTL in cocotb (12 of 12). The \sig{gds} workflow, with its precheck and gate-level test, has passed on v0.7.6; the workflow files now follow Tiny Tapeout's \texttt{ttihp27a} release.
+
+\textbf{Revised for v0.7.6.} v0.7.6 adds chain-to-chain forwarding (Section~\ref{sec:v076}): \sig{OUT} bit 0 sends a chain's received data into the other chain's transmit FIFO, so a bridge such as UART to SPI runs without the host. A new combinational block does it; its proof shows it is plain wiring when forwarding is off, so earlier programs behave exactly as before, and every test on both links, all eighteen proofs, lint and the cocotb suite pass. The new test also exposed an existing behaviour under back-pressure: a character that arrives while a chain waits for room for a status is not received and is not reported on its own.
 
 \textbf{Revised for v0.7.5.} v0.7.5 adds 10BASE-T transmit at 50\,MHz, which the documents had called impossible (Section~\ref{sec:v075}). No new divider was needed: the existing split of a 5-clock bit into 40 and 60\,ns halves is within 802.3's transmit jitter limit. A new test that decodes the transmitted frames in software found the end of the frame wrong (a short extra bit, and TP\_IDL too short after a final 0); two lines of the line codec fix it. Every test on both links, all seventeen proofs, lint and the cocotb suite pass again, and both new lines are killed by mutation. The v0.7.5 layout meets timing at every corner (3.91\,ns of slow-corner slack, on paths v0.7.5 did not change), with DRC, antenna and LVS clean, and the cocotb suite passes 9 of 9 on its routed netlist.
 
@@ -80,7 +82,9 @@ v0.7.5 RTL & 10BASE-T transmit: the end of packet on a Manchester line, two line
 v0.7.5 checks & New \sig{t\_ethernet\_tx} (8 checks) and cocotb ARP test; every test on both links again (70 directed test runs with 546 checks, and 38 random runs of 5,050 programs); all seventeen proofs re-run; lint; cocotb 9/9 on the RTL; 4 mutations of the change, 3 killed, 1 survivor explained & \pass{} 17/17 \\
 v0.7.6 RTL & Chain-to-chain forwarding: new \sig{forward\_path} block (two copies), \sig{OUT} bit 0 (Section~\ref{sec:v076}) & changed \\
 v0.7.6 checks & New \sig{forward\_path} proof (prove at FIFO depths 4 and 32, cover; 6 of 6 planted faults rejected); new \sig{t\_forward} (14 checks, both links) and cocotb bridge test; every test on both links again (74 directed test runs with 577 checks, and 38 random runs of 5,050 programs); eighteen proofs; lint; cocotb 10/10 & \pass{} 18/18 \\
-v0.7.6 layout & Not yet built: needs a new \sig{gds} run & pending \\
+v0.7.6 layout & \sig{gds} workflow (layout, precheck, gate-level test) passed on 13 and 14 December, with Tiny Tapeout's earlier \texttt{ihp-cmos5l} actions; its area and timing figures are not in this report yet & \pass{} \\
+Line codec data & New proof \sig{line\_codec\_data} (Section~\ref{sec:codecdata}): \sig{send} and \sig{receive} by k-induction, nine covers; 29 of 29 planted faults caught with the helper invariants off & \pass{} \\
+Examples & Twelve assembled programs: eight run through the pins in cocotb (12/12), four checked byte for byte & \pass{} \\
 v0.7.5 layout & 8 $\times$ 4 tiles, 50.1\,\% utilisation; timing met at all three corners (3.91\,ns slow-corner setup slack), DRC, antenna and LVS clean; cocotb 9/9 on the routed netlist, including the ARP exchange & \pass{} \\
 v0.7.4 regression & Every test on the UART link (34 groups, 18 random seeds), every test again over quad SPI (\sig{QSPI\_ALL=1}: 31 groups, every seed), \sig{t\_qspi} at four SCK rates, \sig{t\_qspi} also on Verilator (every line of \sig{qspi\_target} covered), cocotb 8/8 on the RTL and on the synthesised CMOS5L netlist, lint & \pass{} \\
 \bottomrule
@@ -207,7 +211,21 @@ In the fast-to-slow case the first lost character had no overflow status before 
 
 \subsection{Cost}
 
-The same local synthesis (slow corner) gives 24,708 cells and 472,461\,$\mu$m$^2$, against 24,736 and 473,260 for v0.7.5: the block is two 12-bit multiplexers and a little gating, smaller than ABC's run-to-run variation. Timing will come from the \sig{gds} run.
+The same local synthesis (slow corner) gives 24,708 cells and 472,461\,$\mu$m$^2$, against 24,736 and 473,260 for v0.7.5: the block is two 12-bit multiplexers and a little gating, smaller than ABC's run-to-run variation. The \sig{gds} workflow has since built and passed it.
+
+\section{What the line codec sends and decodes}\label{sec:codecdata}
+
+Mutation testing had shown how narrow the line codec's proof was: it counts entries in and out, and says nothing about the bits (Section~\ref{sec:mutation}). Line coding and bit stuffing are also the parts of USB and CAN most easily got wrong, so \sig{formal/line\_codec\_data} proves them, on the unchanged RTL, for every line timed by the chip's own bit timer (\sig{CLOCK} ASYNC or RECOVER).
+
+\paragraph{A reference that works differently.} The codec counts runs: a register goes up on equal bits and is cleared after a stuff bit. A reference with the same counter could share its mistakes. The harness instead keeps the last 15 bits that were on the wire and applies the rule as the standards state it: \emph{the bit after} $N$ \emph{equal bits is a stuff bit}, where for USB only ones count. Stuff bits are wire bits too, so the rule needs no special case after one.
+
+\paragraph{Sending.} For any entries at any times, every line code, stuffing of 1 to 15 bits, polarity and drive mode, and any \sig{DIV} from 2 to about a million: on every clock of every bit both pads carry the level the code asks for; the bits are the queued bits in order with each stuff bit where the rule puts it, including across entries and at the end of one; between entries the line holds its level and nothing is driven outside a packet; and the end of packet is two bit times of SE0 and one of J on a USB pair, three bit times high on a Manchester line, and two otherwise.
+
+\paragraph{Receiving.} For an arbitrary waveform on the pins: at each sample the codec returns the bit the code defines, drops exactly the stuff bits, and raises \sig{code\_error} exactly when a stuff bit has the wrong value; SE0 and SE1 return nothing and restart the run.
+
+\paragraph{Strength.} \sig{scripts/codec\_faults.py} plants 29 faults, one at a time (18 in sending, 11 in receiving), and checks each with the helper invariants off, so only the statements above can catch it. All 29 are caught, within 11 clocks. Two are the end-of-packet lines as they stood in v0.7.4: a proof like this would have found both before a test did. Both tasks prove in seconds by k-induction on Yosys 0.33 and 0.71.
+
+\paragraph{What it leaves out.} Generated and external clocks (SPI, I\textsuperscript{2}C, and their START and STOP), the timed gap before a reply, and cancels part-way through a bit are assumed away. The receive side takes the codec's sample strobe as given: where an NRZ line is sampled is the \sig{sample} task's proof, but which edges a Manchester receiver takes as mid-bit is checked at the pins only. The receive task also assumes a frame is in progress throughout, and stops at the first stuff error, where the chain aborts.
 
 \section{Why more formal, and why this method}
 
@@ -339,12 +357,12 @@ Proof & Faults & Review \\
 \sig{watchdog} & 2 unresolved & A limit of 0 that still counts, and counter bit 14 stuck at 0. Both show only after more than 16,000 clocks, so neither the bounded check nor PDR without the helper invariants finished. The full proof, as CI runs it, rejects both in under a second. \\
 \sig{uart\_tx} & 1 survived & Bit 2 of the bit counter, rewired. With a steady ratio the counter still takes 8 steps, so the frame is the same; it differs only when \sig{clk\_ratio} changes mid-frame, which the proof assumed never happens. In the chip it can: that is finding 7, fixed in v0.7.2, where the proof no longer makes the assumption. A fresh campaign on the v0.7.2 transmitter: 15 faults, 12 killed, 3 proved equivalent, none surviving. \\
 \sig{main\_counter} & 4 unresolved & Three are in the acknowledge path and the \sig{listening} output, which the MAIN harness ties off or does not check (Section~\ref{sec:limits}). The fourth was a \textbf{real gap in the new harness}: it corrupted bit 7 of the mask that clears stale bits above a short last byte, and the proof only checked the bits inside each entry's length. The harness now also proves that every entry is zero above its length, in both directions. The strengthened proof passes on the RTL and fails on that fault. \\
-\sig{line\_codec} & 5 survived & In the receive strobe, bit unstuffing, the generated clock's idle level, the END tick select and a receive register. The line codec proof covers entry accounting and output enables only, not what is sent or sampled. This is the clearest measure in the table of how narrow a proof is: it says nothing about the line codec's data path, which the pin-level tests cover. \\
+\sig{line\_codec} & 5 survived & In the receive strobe, bit unstuffing, the generated clock's idle level, the END tick select and a receive register. The line codec proof covers entry accounting and output enables only, not what is sent or sampled. This is the clearest measure in the table of how narrow a proof is. The data path of timed lines now has its own proof (Section~\ref{sec:codecdata}). \\
 \bottomrule
 \end{tabularx}
 \end{center}
 
-After review, of the faults that change behaviour in the chip, the only ones a proof lets through are where its stated scope ends: the line codec's data path and MAIN's acknowledge mode. One weakness in a new harness was found and closed, and one assumption in an existing harness turned out not to hold in the chip. Inside its stated scope, every proof caught every fault that can occur in the chip.
+After review, of the faults that change behaviour in the chip, the only ones a proof lets through are where its stated scope ends: the line codec's data path (since proved for timed lines, Section~\ref{sec:codecdata}) and MAIN's acknowledge mode. One weakness in a new harness was found and closed, and one assumption in an existing harness turned out not to hold in the chip. Inside its stated scope, every proof caught every fault that can occur in the chip.
 
 \paragraph{What the score does and does not say.} A high score says the assertions are strong: almost any change to the logic that can be seen at the block's outputs breaks one. It does not say the reference model reads the ISA correctly, because a misreading shared by the RTL and the harness would survive every mutation. That is why the pin-level tests decode the waveforms with sigrok's independent decoders (Part~\ref{part:signoff}). Mutations are also single faults in the block under test: a fault in the surrounding blocks, or two faults that cancel, is outside this measure.
 
@@ -387,7 +405,7 @@ The fixed transmitter also removes the one assumption in Table~\ref{tab:assume} 
 \begin{itemize}
 \item \textbf{The integration.} \sig{frame\_chain}, \sig{emulator\_channel} and \sig{protocol\_emulator} are not proved as a whole: their state space, two channels with sixteen-entry buffers and 16-bit counters, is far beyond an unbounded proof. They are covered by the pin-level suite, the randomised programs, sigrok and 98.7\,\% line coverage. Several assumptions in Table~\ref{tab:assume} rest on reading the frame chain and are the natural next step: a bounded proof of the frame chain with these assumptions turned into assertions.
 \item \textbf{MAIN's acknowledge, wait-for-END and follow modes.} The MAIN proof ties \sig{ACK}, \sig{WE} and \sig{DIR} = follow off; it covers plain read and write frames. The I\textsuperscript{2}C acknowledge, the 10BASE-T and USB frames that end on END, and follow are checked at the pins only. Mutation testing shows it: two of the MAIN faults left unresolved sit in the acknowledge path.
-\item \textbf{The line codec's bit timing.} The line codec proof covers entry accounting and the output enables, not when each bit goes out or where it is sampled. That is checked at the pins by every standards test.
+\item \textbf{The line codec with a generated or external clock.} The bits of SPI and I\textsuperscript{2}C, their clock edges, and the choice of mid-bit edges on a Manchester line are checked at the pins, not proved. Timed lines are proved (Section~\ref{sec:codecdata}).
 \item \textbf{Size.} The FIFOs and buffers are proved in full at 4 and 8 entries, and their occupancy and flags at the chip's 32 and 64; the UARTs on a 4-bit ratio; the CRC unit and branch unit at the chip's widths. That data order holds at 32 and 64 entries is argued from the identical code, not proved.
 \item \textbf{The tools.} A proof is only as sound as Yosys, SymbiYosys, ABC and yices. Two solvers (PDR and k-induction with yices) are used, and every proof also has a cover task that must produce a real trace, so a tool that proved everything would show up. The proofs here were run on Yosys 0.33 with the matching SymbiYosys; the GitHub workflow uses the current OSS CAD Suite. The k-induction harnesses were also run on Yosys 0.71 (\sig{yowasp}) and pass.
 \item \textbf{The gates.} Every proof is on the RTL. The netlist is checked by gate-level simulation of the cocotb suite and by LVS, not by an equivalence proof.
@@ -610,7 +628,9 @@ None of them changes how the chip behaves for a standard in the guide. The first
 bash scripts/lint.sh                     # Verilator -Wall
 bash scripts/run.sh                      # every pin-level test, then synthesis
 cd test && make && cd ..                 # cocotb, RTL
-bash scripts/formal.sh                   # eighteen proofs (OSS CAD Suite)
+bash scripts/formal.sh                   # every proof (OSS CAD Suite)
+python3 scripts/codec_faults.py          # 29 faults the codec's data proof must catch
+python3 host/test_asm.py                 # assembler and example programs
 bash scripts/coverage.sh                 # Verilator coverage, report in build/cov
 python3 scripts/sigrok_check.py          # needs sigrok-cli and build/t_standards
 PDK_ROOT=~/IHP-Open-PDK bash scripts/synth_ihp.sh typ_1p20V_25C
