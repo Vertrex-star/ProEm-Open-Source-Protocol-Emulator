@@ -10,7 +10,7 @@ project:
   title: "ProEm - Open Source Protocol Emulator"
   author: "Paul Vincent Bezzina"
   discord: ""
-  description: "Two-channel programmable protocol emulator: UART, SPI, I2C, CAN, USB low speed, 10BASE-T receive, SWD, JTAG and 18 more serial standards (26 in all) from one instruction set, with on-chip CRC and a UART or quad-SPI host link"
+  description: "Two-channel programmable protocol emulator: UART, SPI, I2C, CAN, USB low speed, 10BASE-T, SWD, JTAG and 18 more serial standards (26 in all) from one instruction set, with on-chip CRC and a UART or quad-SPI host link"
   language: "SystemVerilog"
   clock_hz: 50000000
 

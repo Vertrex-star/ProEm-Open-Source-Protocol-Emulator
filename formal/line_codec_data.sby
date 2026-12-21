@@ -1,0 +1,55 @@
+[tasks]
+send tx
+send_cover tx
+receive rx
+receive_cover rx
+
+[options]
+send: mode prove
+send: depth 4
+receive: mode prove
+receive: depth 4
+send_cover: mode cover
+send_cover: depth 50
+receive_cover: mode cover
+receive_cover: depth 40
+
+[engines]
+smtbmc yices
+
+[script]
+tx: read -formal -D SEND_CHECK line_codec.sv line_codec_data_formal.sv
+rx: read -formal line_codec.sv line_codec_data_formal.sv
+prep -top line_codec_data_formal
+flatten
+tx: connect -set peek_state dut.state
+tx: connect -set peek_count dut.txCount
+tx: connect -set peek_shift dut.shiftData
+tx: connect -set peek_left dut.shiftLeft
+tx: connect -set peek_next dut.nextData
+tx: connect -set peek_nextlen dut.nextLen
+tx: connect -set peek_nextvalid dut.nextValid
+tx: connect -set peek_send dut.sendBit
+tx: connect -set peek_stuffing dut.stuffing
+tx: connect -set peek_run dut.txRun
+tx: connect -set peek_runvalue dut.txRunValue
+tx: connect -set peek_packet dut.packetActive
+tx: connect -set peek_end dut.endPending
+tx: connect -set peek_nrzi dut.nrziLevel
+tx: connect -set peek_hold dut.holdLevel
+tx: connect -set peek_step dut.step
+tx: connect -set peek_drop dut.dropCount
+rx: connect -set peek_strobe dut.strobe
+rx: connect -set peek_last dut.lastSample
+rx: connect -set peek_skip dut.skipNext
+rx: connect -set peek_run dut.runCount
+rx: connect -set peek_runvalue dut.runValue
+rx: connect -set peek_packet dut.packetActive
+rx: connect -set peek_nextvalid dut.nextValid
+rx: connect -set peek_state dut.state
+opt -fast
+setundef -anyseq
+
+[files]
+../src/core/line_codec.sv
+line_codec_data_formal.sv

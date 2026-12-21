@@ -40,7 +40,7 @@
 
 \title{ProEm Instruction Set\\\large Draft v0.7.6}
 \author{Paul Vincent Bezzina}
-\date{13 December 2026}
+\date{21 December 2026}
 
 \begin{document}
 \maketitle
@@ -629,9 +629,11 @@ This replaces the separate \sig{se0} pin proposed earlier: END reads the raw D+ 
 
 \section{Example programs}
 
+Twelve programs like these are in \texttt{host/examples/} as text, one instruction per line, for the assembler \texttt{host/proem\_asm.py} (described in \texttt{host/README.md}).
+
 \subsection{I\textsuperscript{2}C register read and write, one program}
 
-Device 0x48, register 0x05, chip as controller, chain A. SDA and SCL are open-drain pads: the chip drives them through the data and clock outputs and reads them back on pins 0 and 1.
+Device 0x48, register 0x05, chip as controller, chain A. SDA and SCL are open-drain pads: the chip drives them through the data and clock outputs and reads them back on pins 0 and 1. (\sig{PIN} counts the chip's input pins. On the Tiny Tapeout board chain A's clock pad is \texttt{uio[2]}, so there SCL is read back on pin 2 and \sig{CLOCK} is \texttt{B0 8A 00 00 FA}; with the wrong pin, clock stretching is not seen.)
 
 \begin{center}
 \begin{tabular}{@{}lllll@{}}
@@ -768,7 +770,7 @@ On the line it takes 58\,\textmu s: 72 bytes with the preamble and SFD, 40 clock
 
 \subsection{A UART to SPI bridge without the host \vsevensix}\label{sec:bridge}
 
-With \sig{OUT} \sig{FWD} set, one chain's received data feeds the other chain's transmit, so a bridge runs on its own once both are loaded. Chain A receives UART at 115,200 baud on pin 2; chain B sends each byte on as an SPI frame (mode 0, MSB first, SCK at 6.25\,MHz). With plain \sig{RUN}, chain B starts a frame whenever an entry is waiting, so each forwarded byte becomes one SPI frame.
+With \sig{OUT} \sig{FWD} set, one chain's received data feeds the other chain's transmit, so a bridge runs on its own once both are loaded. Chain A receives UART at 115,200 baud on pin 2; chain B sends each byte on as an SPI frame (mode 0, MSB first, SCK at 6.25\,MHz). With plain \sig{RUN}, chain B starts a frame whenever an entry is waiting, so each forwarded byte becomes one SPI frame. Its first frame starts at \sig{RUN} itself (section~\ref{sec:run}) and waits for data, so the chip select goes low then and stays low until the first byte has gone out.
 
 \begin{center}
 \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}X@{}}

@@ -46,7 +46,7 @@ byte `{OP[3:0], CH, N[2:0]}` followed by 0 to 4 operand bytes. The full instruct
 | 0xA | LINE | `{CODE, INV, BND, PIN_A}`, `{SANY, STUFF, PIN_B}` |
 | 0xB | CLOCK | `{SRC, EDGE, IDLE, PIN}`, `{ETK, DIV[21:16]}`, `DIV[15:0]` |
 | 0xC | DATA | `VALUE` (length = N + 1) |
-| 0xD | OUT | `{DRIVE, IDLE, PAIR, EOP, I2C, CSH, -}` |
+| 0xD | OUT | `{DRIVE, IDLE, PAIR, EOP, I2C, CSH, FWD}` |
 | 0xE | LINK | return link clocks per bit (0 = same as the auto-baud rate) |
 | 0xF | BRANCH | `N` = 0, 1: rule `{HIT, MISS, SRC, BLOCK}`, `MASK`, `VALUE`; `N` = 2: CRC `{WIDTH-1, FROM, INIT}`, `POLY[15:0]`; `N` = 3: `{ON, CHK, APP, INV, BYTE, SPAN, -}`, `RESIDUE[15:0]`; `N` = 4: reply `{WHEN, LEN-1, GAP}`, `PATTERN[15:0]` |
 

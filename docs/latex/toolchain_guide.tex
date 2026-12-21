@@ -200,7 +200,7 @@ sudo apt update
 sudo apt install -y iverilog g++ make git python3-pip python3-venv gtkwave verilator sigrok-cli
 python3 -m venv ~/proem-env
 source ~/proem-env/bin/activate        # run this line again in every new terminal
-pip install cocotb==2.0.1 pytest yowasp-yosys
+pip install cocotb==2.1.0 pytest yowasp-yosys
 \end{lstlisting}
 
 \texttt{yowasp-yosys} is Yosys packaged for Python, so you do not need to build it. Your Windows folders appear under \file{/mnt/c/}, for example \file{/mnt/c/Users/Paul/Documents/ProEm}. For the formal proofs you also need the OSS CAD Suite (Section~\ref{sec:osscad}).
@@ -380,7 +380,7 @@ File & Role \\
 \file{tb.v} & A small Verilog top level that instantiates the chip, adds wiring the tests need (for example, looping channel B's output back to channel A, and an open-drain I\textsuperscript{2}C bus), and starts the waveform dump. \\
 \file{test.py} & The six tests: auto-baud and errors, UART loopback, SPI loopback, I\textsuperscript{2}C target loopback, UART at 0x0000, CRC append and check. Each function marked \texttt{@cocotb.test()} is one test. \\
 \file{Makefile} & Lists the source files and includes cocotb's own make rules, which call Icarus. \texttt{GATES=yes} switches to the gate-level netlist. \\
-\file{requirements.txt} & The Python packages to install (\texttt{cocotb==2.0.1}, \texttt{pytest}). \\
+\file{requirements.txt} & The Python packages to install (\texttt{cocotb==2.1.0}, \texttt{pytest}). \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -750,7 +750,7 @@ Covers do the same job in the other direction: each cover must be \emph{reached}
 
 \section{The ProEm proofs}
 
-There are seventeen. The six below were the first; the ten added in November (the UART receiver, the control unit, the return path, the entry dispatcher with the frame buffer, and every frame chain counter) and the quad-SPI target of v0.7.4 are described in \file{formal/README.md} and in the verification report, together with the mutation testing that measures how much each proof catches. All are unbounded: most use PDR, and MAIN and the watchdog use k-induction with proved helper invariants. Most take a few seconds; the CRC unit and the UART receiver take a few minutes.
+Every one of the chip's eighteen blocks has one, and the line codec two. The six below were the first; the ten added in November (the UART receiver, the control unit, the return path, the entry dispatcher with the frame buffer, and every frame chain counter) the quad-SPI target of v0.7.4, the forwarding block of v0.7.6 and the line codec's data path are described in \file{formal/README.md} and in the verification report, together with the mutation testing that measures how much each proof catches. All are unbounded: most use PDR, and MAIN and the watchdog use k-induction with proved helper invariants. Most take a few seconds; the CRC unit and the UART receiver take a few minutes.
 
 \subsection{Host FIFO (\file{host\_fifo\_formal.sv})}
 Occupancy never exceeds the depth; \texttt{full} and \texttt{empty} match the count exactly; \texttt{flush} empties it; any value written comes out unchanged and in order. Covers: the FIFO fills; a tracked value travels the whole depth.
@@ -938,21 +938,21 @@ Port & Meaning \\
 \end{tabularx}
 \end{center}
 
-Projects start from Tiny Tapeout's template repository, which contains the workflows, \file{src/config.json}, a sample \file{info.yaml}, and the cocotb test layout. For Jane Street, the template is the \texttt{cmos5l} branch of Tiny Tapeout's IHP template; ProEm matches it.
+Projects start from Tiny Tapeout's template repository, which contains the workflows, \file{src/config.json}, a sample \file{info.yaml}, and the cocotb test layout. For Jane Street, the template is the \texttt{main} branch of Tiny Tapeout's IHP template with the CMOS5L PDK selected and the \texttt{ttihp27a} release of the actions (LibreLane 3.1); ProEm's workflows and \file{src/config.json} follow it. (Before December 2026 it was the separate \texttt{cmos5l} branch.)
 
 \section{GitHub Actions: what happens when you push}\label{sec:actions}
 
 \subsection{Workflows}
 
-A \textbf{workflow} is a YAML file in \file{.github/workflows/}. The line \texttt{on: push} means ``run this every time someone pushes''. A workflow has \textbf{jobs}; each job runs on a fresh Linux machine (\texttt{runs-on: ubuntu-24.04}) and has \textbf{steps}. A step either runs a command (\texttt{run:}) or uses a ready-made action (\texttt{uses:}). \texttt{needs: gds} means ``wait for the \texttt{gds} job to finish first''.
+A \textbf{workflow} is a YAML file in \file{.github/workflows/}. The line \texttt{on: push} means ``run this every time someone pushes''. A workflow has \textbf{jobs}; each job runs on a fresh Linux machine (\texttt{runs-on: ubuntu-26.04}) and has \textbf{steps}. A step either runs a command (\texttt{run:}) or uses a ready-made action (\texttt{uses:}). \texttt{needs: gds} means ``wait for the \texttt{gds} job to finish first''.
 
 \begin{lstlisting}
 jobs:
   gds:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Build GDS
-        uses: TinyTapeout/tt-gds-action@ihp-cmos5l   # Tiny Tapeout's action, CMOS5L version
+        uses: TinyTapeout/tt-gds-action@ttihp27a   # Tiny Tapeout's action
         with:
           pdk: ihp-sg13cmos5l
   precheck:
@@ -1017,7 +1017,7 @@ A \textbf{commit} is a snapshot of the whole project. A \textbf{remote} (\texttt
 bash scripts/lint.sh                     # Verilator -Wall
 SKIP_SYNTH=1 bash scripts/run.sh         # every pin-level test (CXXRTL)
 cd test && make -B && cd ..              # cocotb, RTL
-bash scripts/formal.sh                   # seventeen proofs (OSS CAD Suite)
+bash scripts/formal.sh                   # every proof (OSS CAD Suite)
 bash scripts/coverage.sh                 # Verilator coverage, report in build/cov
 python3 scripts/sigrok_check.py          # needs sigrok-cli and build/t_standards
 PDK_ROOT=~/pdk bash scripts/synth_ihp.sh typ_1p20V_25C   # cell count and area

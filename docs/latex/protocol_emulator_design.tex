@@ -33,7 +33,7 @@
 
 \title{ProEm: Protocol Emulator ASIC\\\large Design Reference}
 \author{Paul Vincent Bezzina}
-\date{13 December 2026}
+\date{21 December 2026}
 
 \begin{document}
 \maketitle
@@ -407,9 +407,9 @@ Test & What it checks & Result \\
 \item v0.7.2, found by the second verification round (formal proofs and mutation testing): a \sig{LINK} written while the return UART was sending changed the divider mid-byte and could stretch one bit to 65,536 clocks (the UART now takes the divider per byte); auto-baud failed at 1 clock per bit (fixed); \sig{HDR}, \sig{START} and \sig{END} lengths outside the ISA's ranges were accepted (now \sig{cmd\_error}); a status could report complete and abort together (abort now wins); a branch abort dropped MAIN's last finished byte (now kept).
 \end{itemize}
 
-\paragraph{Further checks.} The verification report (\sig{docs/verification\_report.pdf}) records the sixteen formal proofs, the mutation testing and the v0.7.2 corrections, and keeps the full sign-off of v0.7.1; the toolchain guide explains how to run each check.
+\paragraph{Further checks.} The verification report (\sig{docs/verification\_report.pdf}) records the formal proofs, the mutation testing and the v0.7.2 corrections, and keeps the full sign-off of v0.7.1; the toolchain guide explains how to run each check.
 \begin{itemize}
-\item \textbf{Formal proofs.} Eighteen proofs with SymbiYosys, for every input sequence and with no depth limit, cover every block: the host UART receiver and transmitter, the quad-SPI target (v0.7.4), the control unit (against a second decoder written from the ISA), the return path, the entry dispatcher with the frame buffer, the host FIFO, the line codec's entry accounting and output enables, the branch unit, the CRC unit, every counter of the frame chain (START, headers, MAIN, END, router, watchdog), and (v0.7.6) the forwarding block in front of a real host FIFO. Mutation testing measures how much each proof catches. The verification report gives the details, the assumptions each proof rests on, and what is left to simulation.
+\item \textbf{Formal proofs.} Each of the eighteen blocks has a proof with SymbiYosys, for every input sequence and with no depth limit: the host UART receiver and transmitter, the quad-SPI target (v0.7.4), the control unit (against a second decoder written from the ISA), the return path, the entry dispatcher with the frame buffer, the host FIFO, the line codec's entry accounting and output enables and, on lines timed by the chip's bit timer, every bit it sends and decodes with NRZ, NRZI, Manchester and bit stuffing (\sig{line\_codec\_data}), the branch unit, the CRC unit, every counter of the frame chain (START, headers, MAIN, END, router, watchdog), and (v0.7.6) the forwarding block in front of a real host FIFO. Mutation testing measures how much each proof catches. The verification report gives the details, the assumptions each proof rests on, and what is left to simulation.
 \item \textbf{Lint.} Verilator with every warning on (\sig{scripts/lint.sh}) is clean; 13 reviewed waivers are recorded in \sig{lint/waivers.vlt}. There are no combinational loops (Yosys \sig{check -assert}).
 \item \textbf{Second simulator and coverage.} Every pin-level test also runs on a Verilator model, which reports 98.7\,\% line and branch coverage over the whole regression (\sig{scripts/coverage.sh}).
 \item \textbf{Independent decode.} The waveforms of the standards tests are decoded by sigrok's protocol decoders and checked against independently computed bytes: 30 of 30 pass (\sig{scripts/\allowbreak sigrok\_check.py}).
@@ -566,10 +566,10 @@ Folder or file & Content \\
 \sig{test/} & cocotb test bench (\sig{tb.v}, \sig{test.py}) for the RTL and the gate-level netlist \\
 \sig{sim/} & Test bench \sig{bench.h} and the 16 tests \sig{t\_*.cpp} \\
 \sig{sim/verilator/} & Adapter that runs the same tests on a Verilator model, for coverage \\
-\sig{formal/} & Formal harnesses and \sig{.sby} files for eighteen proofs \\
+\sig{formal/} & Formal harnesses and \sig{.sby} files: a proof for each of the eighteen blocks, two for the line codec \\
 \sig{lint/} & \sig{waivers.vlt}, the reviewed Verilator warnings \\
 \sig{scripts/} & \sig{run.sh} (every test, then synthesis), \sig{lint.sh}, \sig{coverage.sh}, \sig{sigrok\_check.py}, \sig{formal.sh}, \sig{synth\_ihp.sh} (IHP cell count and area), \sig{sta.sh} (timing estimate), \sig{docs.sh} (builds these PDFs) \\
-\sig{host/} & Python host library and its README \\
+\sig{host/} & Python host library, assembler with example programs (\sig{examples/}), disassembler and README \\
 \sig{gds/} & The routed layout (GDS, LEF), pictures and a results summary \\
 \sig{docs/} & This document, the ISA, the module references, the standards guide, the toolchain guide and the verification report as PDFs, with their LaTeX in \sig{docs/latex/}, pictures in \sig{docs/images/} and the diagram generator in \sig{docs/diagram/}; \sig{docs/README.md} lists them \\
 \bottomrule

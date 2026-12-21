@@ -16,6 +16,10 @@ This is the layout of ISA v0.7.5 on **8 x 4 tiles**, built by the `gds` GitHub w
 50 MHz. Timing is met at all three corners; routing, DRC, antenna and LVS are clean; and the
 cocotb suite passes 9 of 9 on the routed netlist. The chip has not been fabricated yet.
 
+v0.7.6 (chain-to-chain forwarding) has since passed the same workflow, on 13 and 14 December, with its
+precheck and gate-level test. Its figures and files are not in this folder yet. The workflow now uses
+Tiny Tapeout's `ttihp27a` actions (LibreLane 3.1.0rc1), so the next build may differ slightly.
+
 v0.7.5 is v0.7.4 with one change in the line codec: the end of packet on a Manchester line, which
 makes 10BASE-T transmit at 50 MHz correct (see the README and the verification report). v0.7.4 was
 v0.7.2 plus the deeper buffers of v0.7.3 (a 64-entry frame buffer and a 32-entry host FIFO per
