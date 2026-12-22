@@ -27,6 +27,7 @@ PROJECT_SOURCES = primitives/frame_buffer.sv \
 	core/frame_chain/crc_unit.sv \
 	core/frame_chain/frame_chain.sv \
 	core/line_codec.sv \
+	core/symbol_coder.sv \
 	core/entry_dispatch.sv \
 	core/control_unit.sv \
 	core/forward_path.sv \

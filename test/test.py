@@ -270,10 +270,10 @@ async def test_autobaud_and_errors(dut):
     link = await power_on(dut)
     assert (int(dut.uo_out.value) >> 1) & 1 == 1, "BAUD_LOCKED did not go high after 0x55"
     assert int(dut.uio_oe.value) == 0, "outputs must be off after reset"
-    await link.send([0xF7, 0, 0, 0])
+    await link.send([0xF7, 0x09, 0, 0])
     await link.quiet()
     dut._log.info(f"link events {link.events}")
-    assert link.events and (link.events[0] & 2), f"an invalid BRANCH index (7) should give cmd_error, got {link.events}"
+    assert link.events and (link.events[0] & 2), f"an invalid instruction (SYMSET with a tail of 9) should give cmd_error, got {link.events}"
 
 
 @cocotb.test()
@@ -340,6 +340,7 @@ import os
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "host"))
 import proem_host as ph
+import proem_codes as pc
 import proem_asm
 
 
@@ -410,10 +411,10 @@ async def test_qspi_link(dut):
     assert int(dut.uo_out.value) & 0x1F == 0, f"quad-SPI idle: OUT[3:0] and HOST_FULL_A low, got uo_out={int(dut.uo_out.value):08b}"
     back = await link.transaction([0] * 4)
     assert back == [0, 0, 0, 0], f"an idle link reads 0x00, got {back}"
-    await link.send([0xF7, 0, 0, 0])
+    await link.send([0xF7, 0x09, 0, 0])
     await link.quiet()
     dut._log.info(f"link events {link.events}")
-    assert link.events and (link.events[0] & 2), f"an invalid BRANCH index (7) should give cmd_error, got {link.events}"
+    assert link.events and (link.events[0] & 2), f"an invalid instruction (SYMSET with a tail of 9) should give cmd_error, got {link.events}"
     # SPI loopback from chain A to chain B, programmed and read back over the quad-SPI link.
     dut.loop_select.value = 1
     link.events = []
@@ -433,7 +434,7 @@ async def test_qspi_link(dut):
 async def test_qspi_cut_short(dut):
     """CS_n raised half-way through a byte: the chip drops the half instruction byte and resends the half-read result byte."""
     link = await power_on_qspi(dut)
-    await link.send([0xF7, 0, 0, 0])
+    await link.send([0xF7, 0x09, 0, 0])
     await ClockCycles(dut.clk, 100)
     # Read only the high nibble of the first result byte, then raise CS_n.
     link.pins(0, 0, 0)
@@ -670,6 +671,13 @@ async def test_assembled_examples_transmit(dut):
     assert set(widths) == {20, 40}, f"ws2812 pulse widths {set(widths)}"
     assert pack([int(w == 40) for w in widths], 1) == [0x00, 0xFF, 0x00] and status[0] == [1], f"ws2812: {widths}"
 
+    trace, _, status = await run_example(dut, link, "ws2812_symbols", 4000)
+    line = [o & oe & 1 for o, oe, _ in trace]
+    rises = [k for k in range(1, len(line)) if line[k] and not line[k - 1]]
+    widths = [line.index(0, k) - k for k in rises]
+    assert set(widths) == {20, 40} and {b - a for a, b in zip(rises, rises[1:])} == {60}, f"ws2812_symbols pulse widths {set(widths)}"
+    assert pack([int(w == 40) for w in widths], 1) == [0x00, 0xFF, 0x00] and status[0] == [1], f"ws2812_symbols: {widths}"
+
     trace, _, status = await run_example(dut, link, "usb_ls_tx", 3500)
     first = next(k for k, s in enumerate(trace) if (s[1] >> 3) & 1)
     pairs = []
@@ -781,3 +789,22 @@ async def test_assembled_examples_receive(dut):
     dut._log.info(f"I2C device saw {seen}; host got {link.got[0]}, status {link.status[0]}")
     assert seen == ["S", 0x90, 0x05, "S", 0x91, "A", "N", "P"], f"i2c_register: device saw {seen}"
     assert [v for n, v in link.got[0] if n == 8] == [0xC3, 0x19] and link.status[0] == [1], f"i2c_register: {link.got[0]} {link.status[0]}"
+
+
+@cocotb.test()
+async def test_programmable_codes(dut):
+    """Three line codes that only exist as tables, chain B to chain A through the pads: B sends, A reads the bytes back."""
+    link = await power_on(dut)
+    data = [0x3C, 0xA7, 0x00, 0xFF]
+    for name in ("bmc", "miller", "ppm4"):
+        link.got[0].clear()
+        link.status[0].clear()
+        await link.send(ph.halt(0) + ph.clear(0) + pc.setup(0, name, receive=True) + ph.line(0, 0, 3) + ph.clock(0, ph.ASYNC, 8)
+                        + ph.start(0, 0xA7, 8, 0, 0, pin=3) + ph.main(0, 32, 0, pin=3))
+        await link.send(ph.halt(1) + ph.clear(1) + pc.setup(1, name, send=True, raw=1, tail="10") + ph.line(1, 0, 3) + ph.clock(1, ph.ASYNC, 8)
+                        + ph.out(1, 3) + ph.start(1, 0xA7, 8, 0, 1) + ph.main(1, 32, 1) + [b for d in data for b in ph.data(1, 8, d)])
+        await link.send(ph.run(0) + ph.run(1, 2))
+        await link.quiet()
+        await ClockCycles(dut.clk, 8 * 400)
+        await link.quiet()
+        assert link.got[0] == [(8, d) for d in data] and link.status[0] == [1], f"{name}: {link.got[0]} {link.status[0]}"

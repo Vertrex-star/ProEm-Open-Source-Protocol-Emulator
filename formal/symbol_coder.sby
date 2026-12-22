@@ -1,0 +1,100 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 3
+cover: mode cover
+cover: depth 30
+
+[engines]
+smtbmc yices
+
+[script]
+read -formal symbol_coder.sv symbol_coder_formal.sv
+hierarchy -top symbol_coder_formal
+proc
+memory_map
+flatten
+connect -set peek_advance dut.advance
+connect -set peek_holding dut.holding
+connect -set peek_holdRaw dut.holdRaw
+connect -set peek_holdLen dut.holdLen
+connect -set peek_holdData dut.holdData
+connect -set peek_txState dut.txState
+connect -set peek_rawSent dut.rawSent
+connect -set peek_markPending dut.markPending
+connect -set peek_sentLevels dut.sentLevels
+connect -set peek_groups dut.groups
+connect -set peek_endsOld dut.endsOld
+connect -set peek_endsNew dut.endsNew
+connect -set peek_stale dut.stale
+connect -set peek_owed dut.owed
+connect -set peek_rxState dut.rxState
+connect -set peek_rxTick dut.rxTick
+connect -set peek_rxBit dut.rxBit
+connect -set peek_rxBad dut.rxBad
+connect -set peek_rxLater dut.rxLater
+connect -set peek_rxSecond dut.rxSecond
+connect -set peek_twoPins dut.twoPins
+connect -set peek_txOn dut.txOn
+connect -set peek_rxOn dut.rxOn
+connect -set peek_rxAlways dut.rxAlways
+connect -set peek_tailLen dut.tailLen
+connect -set peek_tailLevels dut.tailLevels
+connect -set peek_rawEntries dut.rawEntries
+connect -set peek_tx0 \dut.txTable[0]
+connect -set peek_tx1 \dut.txTable[1]
+connect -set peek_tx2 \dut.txTable[2]
+connect -set peek_tx3 \dut.txTable[3]
+connect -set peek_tx4 \dut.txTable[4]
+connect -set peek_tx5 \dut.txTable[5]
+connect -set peek_tx6 \dut.txTable[6]
+connect -set peek_tx7 \dut.txTable[7]
+connect -set peek_tx8 \dut.txTable[8]
+connect -set peek_tx9 \dut.txTable[9]
+connect -set peek_tx10 \dut.txTable[10]
+connect -set peek_tx11 \dut.txTable[11]
+connect -set peek_tx12 \dut.txTable[12]
+connect -set peek_tx13 \dut.txTable[13]
+connect -set peek_tx14 \dut.txTable[14]
+connect -set peek_tx15 \dut.txTable[15]
+connect -set peek_rx0 \dut.rxTable[0]
+connect -set peek_rx1 \dut.rxTable[1]
+connect -set peek_rx2 \dut.rxTable[2]
+connect -set peek_rx3 \dut.rxTable[3]
+connect -set peek_rx4 \dut.rxTable[4]
+connect -set peek_rx5 \dut.rxTable[5]
+connect -set peek_rx6 \dut.rxTable[6]
+connect -set peek_rx7 \dut.rxTable[7]
+connect -set peek_rx8 \dut.rxTable[8]
+connect -set peek_rx9 \dut.rxTable[9]
+connect -set peek_rx10 \dut.rxTable[10]
+connect -set peek_rx11 \dut.rxTable[11]
+connect -set peek_rx12 \dut.rxTable[12]
+connect -set peek_rx13 \dut.rxTable[13]
+connect -set peek_rx14 \dut.rxTable[14]
+connect -set peek_rx15 \dut.rxTable[15]
+connect -set peek_rx16 \dut.rxTable[16]
+connect -set peek_rx17 \dut.rxTable[17]
+connect -set peek_rx18 \dut.rxTable[18]
+connect -set peek_rx19 \dut.rxTable[19]
+connect -set peek_rx20 \dut.rxTable[20]
+connect -set peek_rx21 \dut.rxTable[21]
+connect -set peek_rx22 \dut.rxTable[22]
+connect -set peek_rx23 \dut.rxTable[23]
+connect -set peek_rx24 \dut.rxTable[24]
+connect -set peek_rx25 \dut.rxTable[25]
+connect -set peek_rx26 \dut.rxTable[26]
+connect -set peek_rx27 \dut.rxTable[27]
+connect -set peek_rx28 \dut.rxTable[28]
+connect -set peek_rx29 \dut.rxTable[29]
+connect -set peek_rx30 \dut.rxTable[30]
+connect -set peek_rx31 \dut.rxTable[31]
+prep -top symbol_coder_formal
+opt -fast
+
+[files]
+../src/core/symbol_coder.sv
+symbol_coder_formal.sv

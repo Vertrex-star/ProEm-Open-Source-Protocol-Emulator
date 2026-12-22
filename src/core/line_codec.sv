@@ -28,6 +28,8 @@ module line_codec (
 	input logic tx_valid,
 	input logic [3:0] tx_len,
 	input logic [7:0] tx_data,
+	input logic two_pins,
+	input logic [7:0] tx_two,
 
 	output logic tx_ready,
 	output logic tx_done,
@@ -92,6 +94,7 @@ logic [7:0] viewPins;
 logic lineA;
 logic rawA;
 logic lineB;
+logic prevB;
 logic clockIn;
 logic prevA;
 logic prevRaw;
@@ -139,6 +142,12 @@ logic [22:0] eopLength;
 logic [7:0] shiftData;
 logic [7:0] dataAfter;
 logic [7:0] nextData;
+// Second pin of a two-pin line (v0.8): its own bits, moved together with the first pin's
+logic [7:0] nextTwo;
+logic [7:0] shiftTwo;
+logic sendTwo;
+logic holdTwo;
+logic twoLevel;
 logic [3:0] shiftLeft;
 logic [3:0] leftAfter;
 logic [3:0] nextLen;
@@ -223,7 +232,7 @@ assign rawA = pins[pinA];
 assign lineA = rawA ^ inv;
 assign lineB = pins[pinB];
 assign clockIn = pins[clockPin];
-assign aEdge = lineA != prevA;
+assign aEdge = (lineA != prevA) || (two_pins && (lineB != prevB));
 assign clockRise = clockIn && !prevClock;
 assign clockFall = !clockIn && prevClock;
 assign syncTick = (edgeSel == 2'd0 && clockRise) || (edgeSel == 2'd1 && clockFall) || (edgeSel == 2'd2 && (clockRise || clockFall));
@@ -246,6 +255,7 @@ assign txBegin = (state == T_IDLE) && nextValid && (nextLen != 4'd0) && !startWa
 always_ff @(posedge clk or negedge rst_n) begin
 	if (!rst_n) begin
 		prevA <= 1'b0;
+		prevB <= 1'b0;
 		prevRaw <= 1'b1;
 		prevClock <= 1'b0;
 		rxCount <= '0;
@@ -260,6 +270,7 @@ always_ff @(posedge clk or negedge rst_n) begin
 		internal_code_error <= 1'b0;
 	end else begin
 		prevA <= lineA;
+		prevB <= lineB;
 		prevRaw <= rawA;
 		prevClock <= clockIn;
 		rxTick <= goodBit;
@@ -361,6 +372,10 @@ always_ff @(posedge clk or negedge rst_n) begin
 		nextValid <= 1'b0;
 		nextLen <= '0;
 		nextData <= '0;
+		nextTwo <= '0;
+		shiftTwo <= '0;
+		sendTwo <= 1'b0;
+		holdTwo <= 1'b0;
 		shiftData <= '0;
 		shiftLeft <= '0;
 		sendBit <= 1'b0;
@@ -388,6 +403,7 @@ always_ff @(posedge clk or negedge rst_n) begin
 			nextValid <= 1'b1;
 			nextLen <= tx_len;
 			nextData <= tx_data;
+			nextTwo <= tx_two;
 		end
 		if (frame_mark || halt) begin
 			endPending <= 1'b1;
@@ -427,6 +443,8 @@ always_ff @(posedge clk or negedge rst_n) begin
 						shiftData <= nextData;
 						shiftLeft <= nextLen;
 						sendBit <= nextData[0];
+						shiftTwo <= nextTwo;
+						sendTwo <= nextTwo[0];
 						stuffing <= 1'b0;
 						if (!packetActive) begin
 							txRun <= '0;
@@ -470,6 +488,7 @@ always_ff @(posedge clk or negedge rst_n) begin
 						// On a Manchester line with an end of packet, the clock between the last bit and TP_IDL is already high,
 						// so after a final 0 the rising edge of TP_IDL falls on the bit boundary (v0.7.5).
 						holdLevel <= (manchester && eopEnable) ? 1'b1 : level;
+						holdTwo <= twoLevel;
 						if (willStuff) begin
 							stuffing <= 1'b1;
 						end else begin
@@ -484,10 +503,12 @@ always_ff @(posedge clk or negedge rst_n) begin
 						end
 						if (continueNext) begin
 							shiftData <= nextData;
+							shiftTwo <= nextTwo;
 							shiftLeft <= nextLen;
 							nextValid <= 1'b0;
 						end else begin
 							shiftData <= dataAfter;
+							shiftTwo <= shiftTwo >> 1;
 							shiftLeft <= leftAfter;
 						end
 						if (entryDone) begin
@@ -495,6 +516,7 @@ always_ff @(posedge clk or negedge rst_n) begin
 						end
 						if (!entryDone || continueNext) begin
 							sendBit <= nextBitValue;
+							sendTwo <= entryDone ? nextTwo[0] : shiftTwo[1];
 							nrziLevel <= nextBitValue ? nrziLevel : !nrziLevel;
 						end else begin
 							state <= T_IDLE;
@@ -684,6 +706,15 @@ always_comb begin
 	endcase
 end
 
+// The second pin of a two-pin line idles, holds and shifts as the first one does. Two-pin lines use plain NRZ without stuffing.
+always_comb begin
+	case (state)
+		T_IDLE, T_WAIT: twoLevel = idleHold ? holdTwo : outIdle;
+		T_BIT: twoLevel = (generating && !i2c && !sampleLeading && !phaseB) ? holdTwo : sendTwo;
+		default: twoLevel = outIdle;
+	endcase
+end
+
 assign se0Out = (state == T_EOP) && (step == 2'd0) && pairCode;
 assign dataPin = se0Out ? 1'b0 : (level ^ inv);
 assign sending = ((state != T_IDLE) && (state != T_WAIT)) || packetActive;
@@ -703,7 +734,7 @@ assign i2c_stop = i2cTarget && !prevRaw && rawA && clockIn && prevClock;
 assign data_out = openDrain ? 1'b0 : dataPin;
 assign driveNow = sending && (state != T_READ) && !(generating && (state == T_IDLE));
 assign data_oe = openDrain ? !dataPin : ((drive == 2'd3) || (drive == 2'd1 && driveNow));
-assign pair_out = se0Out ? 1'b0 : !(level ^ inv);
+assign pair_out = two_pins ? twoLevel : (se0Out ? 1'b0 : !(level ^ inv));
 assign pair_oe = pairEnable && ((drive == 2'd3) || (drive == 2'd1 && driveNow));
 assign clock_out = openDrain ? 1'b0 : clockLevel;
 assign clock_oe = generating && (drive != 2'd0) && (openDrain ? !clockLevel : 1'b1);

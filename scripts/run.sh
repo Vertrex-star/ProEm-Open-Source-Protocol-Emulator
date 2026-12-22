@@ -15,7 +15,7 @@ RTL=$(grep -v '^//' src/files.f | tr '\n' ' ')
 YOSYS=${YOSYS:-$(command -v yosys || command -v yowasp-yosys)}
 SIMYOSYS=${SIMYOSYS:-$(command -v yowasp-yosys || echo $YOSYS)}
 RT=${CXXRTL_RUNTIME:-$(python3 -c "import yowasp_yosys,os;print(os.path.join(os.path.dirname(yowasp_yosys.__file__),'share/include/backends/cxxrtl/runtime'))" 2>/dev/null || echo "$($YOSYS-config --datdir)/include/backends/cxxrtl/runtime")}
-TESTS="t_control t_uart t_spi t_i2c t_ps2 t_ethernet t_manchester t_usb t_random t_i2c_target t_branch t_stream t_random_branch t_crc t_standards t_modes t_swd t_jtag t_qspi t_ethernet_tx t_ws2812 t_forward"
+TESTS="t_control t_uart t_spi t_i2c t_ps2 t_ethernet t_manchester t_usb t_random t_i2c_target t_branch t_stream t_random_branch t_crc t_standards t_modes t_swd t_jtag t_qspi t_ethernet_tx t_ws2812 t_forward t_symbol"
 mkdir -p build
 $SIMYOSYS -q -p "read_verilog -sv $RTL; hierarchy -check -top protocol_emulator; proc; flatten; memory -nomap; opt; write_cxxrtl build/emu_sim.h" 2>&1 | grep -v "Replacing memory\|feedback" || true
 for t in $TESTS; do g++ -std=c++14 -O2 -I"$RT" -Ibuild sim/$t.cpp -o build/$t; done
@@ -65,6 +65,9 @@ PROEM_LINK=qspi ./build/t_ws2812
 echo "== chain-to-chain forwarding (v0.7.6): UART to SPI, overflow, UART to UART, off; both links"
 ./build/t_forward
 PROEM_LINK=qspi ./build/t_forward
+echo "== programmable line codes: 19 one-pin and 8 two-pin codes out, back in and from a sender off by 1.5 %, 100 random codes, devices, cut-short frames (5, 8 and 40 clocks per level)"
+for d in 5 8 40; do ./build/t_symbol $d; done
+PROEM_LINK=qspi ./build/t_symbol 8
 echo "== over quad SPI: control, SPI, 10BASE-T, CRC, streaming, 16 standards, SWD, JTAG, random programs"
 export PROEM_LINK=qspi
 ./build/t_control 16; ./build/t_spi 6; ./build/t_ethernet 50; ./build/t_crc 60; ./build/t_stream; ./build/t_standards

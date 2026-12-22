@@ -33,7 +33,7 @@
 
 \title{ProEm: Protocol Emulator ASIC\\\large Design Reference}
 \author{Paul Vincent Bezzina}
-\date{21 December 2026}
+\date{22 December 2026}
 
 \begin{document}
 \maketitle
@@ -47,9 +47,9 @@ System clock & 50\,MHz \\
 Channels & 2 independent protocol channels, A and B \\
 Host link & UART in (auto-baud), UART out (rate set by \sig{LINK}); or, chosen by a strap at reset (v0.7.4), quad SPI: 4 bits in and 4 out per SCK cycle, SCK up to clk/6 \\
 Standards verified & UART, SPI (controller in all four modes, and target), I\textsuperscript{2}C (controller and target), PS/2, 10BASE-T receive and transmit (v0.7.5), Manchester transmit, USB low speed receive and transmit with CRC and handshake, SWD-style acknowledge handling, CAN with bit stuffing, arbitration, CRC-15 and acknowledge, and 16 more in the \emph{Standards Programming Guide} (RS-485 to RC5 infrared) \\
-Logic & 26,926 cells after synthesis, 36,629 after place and route (50.1\,\% of the core), v0.7.5 layout; v0.7.6 adds the forwarding block and must be laid out again \\
+Logic & 26,926 cells after synthesis, 36,629 after place and route (50.1\,\% of the core), v0.7.5 layout; v0.7.6, which adds the forwarding block, also passes the \sig{gds} workflow, figures to follow \\
 Timing & met at all three corners after routing; 3.91\,ns setup slack at 1.08\,V, 125\,$^\circ$C (62\,MHz); gate-level tests 9 of 9 on the routed netlist \\
-Instruction set & ISA v0.7.6 (separate document: \emph{ProEm Instruction Set}) \\
+Instruction set & ISA v0.8.0 (separate document: \emph{ProEm Instruction Set}) \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -202,6 +202,20 @@ Manchester & L 2H 2L H L 2H L \\
 \paragraph{Read-back check and cancel.} While sending, the codec compares the pad it drives (read back on \sig{LINE}'s \sig{PIN\_A}) with the level it wants, in the middle of each bit. A difference is passed to the branch unit (CAN-style arbitration). On a cancel the encoder drops its current and next entry, releases the line and counts the dropped entries as sent.
 
 \paragraph{Outputs.} \sig{DRIVE} is off after reset, push-pull while sending, open drain, or push-pull always (with an idle level, for a UART line). The pair output carries the complement. The select output is active from the frame's START until its last bit has gone out.
+
+\subsection{Symbol coder (\sig{symbol\_coder}) \textnormal{(v0.8.0)}}
+
+The line codec has a fixed set of line codes. This block adds programmable ones: it sits between the codec and the rest of the channel, the codec runs as plain NRZ with one bit per line level, and the block translates.
+
+\paragraph{Sending.} An entry from the dispatcher (or the CRC and reply tail) is held while its bits go out. Each bit picks one of 16 rows (8 states, two bit values) of up to 8 levels, which goes to the codec as one entry of its own; rows without levels only change the state. The chain counts its entries, not the codec's, so the block notes which of the codec's groups ends an entry and reports each entry once. On a cancel it reports the entries it drops and ignores the codec's reports of the dropped groups. The end of the frame, and \sig{HALT}, are held back until the last bits and the tail have been handed over.
+
+\paragraph{Receiving.} Each sampled level picks one of 32 rows (16 states, two levels), which gives the next state and perhaps a data bit or a code error, one clock later. A row can also complete two data bits, given out two clocks apart. Until \sig{START} has matched, the chain sees the levels themselves.
+
+\paragraph{Two pins.} With \sig{SYMSET}'s \sig{TWO} bit a level is the state of two pins, so it has four values. The tables keep their size: a send row's 8 bits are read as up to four levels of two bits, and the 32 receive rows as 8 states of four levels. The line codec carries a second stream of bits for the pair pin, shifted by the same state machine as the first, so the two pins always change on the same clock. Resistors, a transformer or a line driver outside the chip turn them into voltages.
+
+\paragraph{Why finite tables are enough.} An encoder whose output depends on the data bit and a few remembered facts (the present level, the last bit) is a finite state machine, and so is the decoder that follows it. \sig{host/proem\_codes.py} builds the decoder by following every position the sender could be in, and gives out a bit as soon as all of them agree on it.
+
+\paragraph{Cost.} 496 flip-flops of table per channel, and 19 in the line codec for the second pin. Synthesis in CMOS5L cells grows from 24,656 to 29,425 cells, 480,370 to 578,117\,\textmu m\textsuperscript{2} for the whole chip. With both directions off the block is wiring.
 
 \subsection{Forwarding (\sig{forward\_path}) \textnormal{(v0.7.6)}}
 
@@ -375,6 +389,7 @@ Test & What it checks & Result \\
 \sig{t\_ethernet} & Manchester line timed in nanoseconds with $\pm$3\,ns jitter and random phase at 50 and 60\,MHz; all broadcast frames intact and CRC checked, other addresses rejected; a 64-byte frame reported as overflow & Pass \\
 \sig{t\_manchester} & Manchester transmit at 6 and 10 clocks per bit, decoded by the other channel; end-of-frame idle and release & Pass \\
 \sig{t\_forward} & v0.7.6, both links: UART received on channel A forwarded to SPI on channel B with host bytes mixed in; a fast UART into channel B forwarded to a slow SPI on channel A (150 characters: the first 66 in order, then overflow reported, nothing duplicated or reordered); UART to UART at twice the rate; forwarding off & Pass \\
+\sig{t\_symbol} & v0.8.0, both links: 27 line codes and 100 random ones out and back, on one pin and two, a sender 1.5\,\% off, WS2812, NEC and MIL-STD-1553 devices, frames cut short inside a symbol, CRC over a coded line; 5, 8 and 40 clocks per level & Pass \\
 \sig{t\_ethernet\_tx} & v0.7.5, over quad SPI: 10BASE-T transmit at 5 clocks per bit, frames of 64 to 1,518 bytes read back by the other channel and by a software receiver with its clock at 0 and $\pm$100\,ppm; bit and edge timing, edges 8.0 and 8.5 bit times apart within $\pm$10\,ns, the complement on the pair pin, TP\_IDL of 320 and 380\,ns; a link pulse between frames; an ARP request on pin 6 answered with a reply built by the host & Pass \\
 \sig{t\_usb} & Receive with stuffing at 33.33 clocks per bit; SE1 and missing stuff bit abort with line error; transmit decoded by a model, end of packet SE0 SE0 J then released; channel B transmit looped into channel A receive & Pass \\
 \sig{t\_random} & 1,800 random programs (6 seeds $\times$ 150, both bit orders): 0--6 headers, fields of 1--8 bits, capture on and off, random data, mismatches, splits across frames & Pass \\
@@ -409,7 +424,7 @@ Test & What it checks & Result \\
 
 \paragraph{Further checks.} The verification report (\sig{docs/verification\_report.pdf}) records the formal proofs, the mutation testing and the v0.7.2 corrections, and keeps the full sign-off of v0.7.1; the toolchain guide explains how to run each check.
 \begin{itemize}
-\item \textbf{Formal proofs.} Each of the eighteen blocks has a proof with SymbiYosys, for every input sequence and with no depth limit: the host UART receiver and transmitter, the quad-SPI target (v0.7.4), the control unit (against a second decoder written from the ISA), the return path, the entry dispatcher with the frame buffer, the host FIFO, the line codec's entry accounting and output enables and, on lines timed by the chip's bit timer, every bit it sends and decodes with NRZ, NRZI, Manchester and bit stuffing (\sig{line\_codec\_data}), the branch unit, the CRC unit, every counter of the frame chain (START, headers, MAIN, END, router, watchdog), and (v0.7.6) the forwarding block in front of a real host FIFO. Mutation testing measures how much each proof catches. The verification report gives the details, the assumptions each proof rests on, and what is left to simulation.
+\item \textbf{Formal proofs.} Each of the nineteen blocks has a proof with SymbiYosys, for every input sequence and with no depth limit: the host UART receiver and transmitter, the quad-SPI target (v0.7.4), the control unit (against a second decoder written from the ISA), the return path, the entry dispatcher with the frame buffer, the host FIFO, the line codec's entry accounting and output enables and, every bit it sends and decodes: with NRZ, NRZI, Manchester and bit stuffing on lines timed by the chip (\sig{line\_codec\_data}), as SPI and I\textsuperscript{2}C controller (\sig{line\_codec\_spi}, \sig{line\_codec\_i2c}), and as target of either (\sig{line\_codec\_target}), the branch unit, the CRC unit, every counter of the frame chain (START, headers, MAIN, END, router, watchdog), and (v0.7.6) the forwarding block in front of a real host FIFO. Mutation testing measures how much each proof catches. The verification report gives the details, the assumptions each proof rests on, and what is left to simulation.
 \item \textbf{Lint.} Verilator with every warning on (\sig{scripts/lint.sh}) is clean; 13 reviewed waivers are recorded in \sig{lint/waivers.vlt}. There are no combinational loops (Yosys \sig{check -assert}).
 \item \textbf{Second simulator and coverage.} Every pin-level test also runs on a Verilator model, which reports 98.7\,\% line and branch coverage over the whole regression (\sig{scripts/coverage.sh}).
 \item \textbf{Independent decode.} The waveforms of the standards tests are decoded by sigrok's protocol decoders and checked against independently computed bytes: 30 of 30 pass (\sig{scripts/\allowbreak sigrok\_check.py}).
@@ -566,7 +581,7 @@ Folder or file & Content \\
 \sig{test/} & cocotb test bench (\sig{tb.v}, \sig{test.py}) for the RTL and the gate-level netlist \\
 \sig{sim/} & Test bench \sig{bench.h} and the 16 tests \sig{t\_*.cpp} \\
 \sig{sim/verilator/} & Adapter that runs the same tests on a Verilator model, for coverage \\
-\sig{formal/} & Formal harnesses and \sig{.sby} files: a proof for each of the eighteen blocks, two for the line codec \\
+\sig{formal/} & Formal harnesses and \sig{.sby} files: a proof for each of the nineteen blocks, six for the line codec \\
 \sig{lint/} & \sig{waivers.vlt}, the reviewed Verilator warnings \\
 \sig{scripts/} & \sig{run.sh} (every test, then synthesis), \sig{lint.sh}, \sig{coverage.sh}, \sig{sigrok\_check.py}, \sig{formal.sh}, \sig{synth\_ihp.sh} (IHP cell count and area), \sig{sta.sh} (timing estimate), \sig{docs.sh} (builds these PDFs) \\
 \sig{host/} & Python host library, assembler with example programs (\sig{examples/}), disassembler and README \\

@@ -20,7 +20,8 @@ codec, so the same hardware speaks UART, SPI (controller in all four modes, and 
 speed (NRZI with bit stuffing). Two `BRANCH` rules per channel let a frame change direction or abort on a field it has
 just received, which gives I2C target mode, a full SWD host and CAN-style arbitration; JTAG runs
 on both channels together. From v0.7.6 a channel can forward what it receives straight to the other
-channel's transmit (`OUT` bit 0), so a bridge such as UART to SPI runs without the host. A CRC unit per channel checks or appends any CRC of 1 to 16 bits, and a reply pattern
+channel's transmit (`OUT` bit 0), so a bridge such as UART to SPI runs without the host. From v0.8.0 a program can also load
+a line code of its own as two small tables (WS2812 LEDs, biphase mark, Miller, infrared remotes and others), on one pin or, for three and four levels, on two. A CRC unit per channel checks or appends any CRC of 1 to 16 bits, and a reply pattern
 answers a good frame on its own (USB ACK handshake, CAN acknowledge slot). Sixteen more standards
 (and the SWD and JTAG debug ports) are tested with ready-made programs in `docs/standards_guide.pdf`: RS-232/422/485, MIDI, NMEA 0183,
 PROFIBUS DP, Modbus RTU, DMX512, LIN, K-Line, SDI-12, SMBus/PMBus, MDIO, SD card (SPI mode),
@@ -76,7 +77,7 @@ inputs only.
    A is the controller (SCL on pad 2), channel B the target at 0x42 reading SDA on pad 0 and
    answering on pad 3.
 
-5. Quad-SPI link: hold `ui[2]` high and reset. Clock `F7 00 00 00` in on `ui[7:4]` (SCK `ui[0]`,
+5. Quad-SPI link: hold `ui[2]` high and reset. Clock `F7 09 00 00` in on `ui[7:4]` (SCK `ui[0]`,
    CS_n `ui[1]` low), then poll with `0x00`: `uo[3:0]` returns `C0 02` (bad instruction), then only
    `0x00`. The SPI loopback of step 3 works the same over this link.
 

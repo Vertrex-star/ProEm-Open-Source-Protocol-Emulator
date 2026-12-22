@@ -41,8 +41,8 @@ int main(int argc,char**argv){ if(argc>1) INS_R=atoi(argv[1]); env=c_env; power_
   program(cat({I_order(0),I_start(0xD5,8,1,0),I_main(16,0),I_run(0)})); bits("10101011"); byteLSB(0x0F); byteLSB(0xF0);
   ok&=check("LINK 5: frame read back over a 5-clock link",{{8,0xD5},{8,0x0F},{8,0xF0}},{1});
   program(I_link(0)); RET_R=0;
-  program(B{0xF7,0,0,0}); CH=0; program(I_hdr(7,0,8,0,0)); wait_return();
-  ok&=report("BRANCH 7 and HDR 7 -> cmd_error flag",global_flags.size()>=1&&(global_flags[0]&2),showst(global_flags)); global_flags.clear();
+  program(B{0xF5,0x09,0,0}); CH=0; program(I_hdr(7,0,8,0,0)); wait_return();
+  ok&=report("SYMTX with 9 levels and HDR 7 -> cmd_error flag",global_flags.size()>=1&&(global_flags[0]&2),showst(global_flags)); global_flags.clear();
   // v0.7.2: lengths outside the ISA's ranges are refused with cmd_error: HDR CYC 0, START CYC 9, END LEN 0 and LEN 17.
   program(B{0x21,0x00,0x00,0x00}); program(B{0x10,0x09,0x00,0x00}); program(B{0x40,0x00,0x00,0x00,0x00}); program(B{0x40,0x88,0x00,0x00,0x00}); wait_return();
   { unsigned f=0; for(unsigned g:global_flags) f|=g; ok&=report("HDR CYC 0, START CYC 9, END LEN 0 and 17 -> cmd_error",(f&2)!=0,showst(global_flags)); } global_flags.clear();

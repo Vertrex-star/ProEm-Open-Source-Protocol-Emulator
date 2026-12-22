@@ -4,11 +4,11 @@
 // Module: emulator_channel
 // Type: RTL, core
 // Hierarchy: tt_um_vertrex_star_proem > protocol_emulator > emulator_channel
-// Submodules: host_fifo, line_codec, frame_chain, entry_dispatch
+// Submodules: host_fifo, line_codec, symbol_coder, frame_chain, entry_dispatch
 // Author: Paul Vincent Bezzina
 // Language: SystemVerilog
-// Description: One protocol channel: the host FIFO for DATA entries, the frame chain, the entry dispatcher and the line codec.
-// It turns a configured frame into bits on its pins and brings received bits and a status per frame back towards the host.
+// Description: One protocol channel: the host FIFO for DATA entries, the frame chain, the entry dispatcher and the line codec,
+// with the symbol coder between the codec and the rest. It turns a configured frame into bits on its pins and brings received bits and a status per frame back towards the host.
 // =============================================================================
 
 module emulator_channel #(
@@ -47,6 +47,8 @@ module emulator_channel #(
 	input logic [15:0] line_config,
 	input logic [31:0] clock_config,
 	input logic [7:0] out_config,
+	input logic sym_we,
+	input logic [1:0] sym_sel,
 	input logic host_ready,
 
 	output logic host_valid,
@@ -105,6 +107,18 @@ logic i2c_target;
 logic i2c_start;
 logic i2c_stop;
 logic tx_cancel;
+logic [7:0] level_view;
+logic level_tick;
+logic level_error;
+logic code_valid;
+logic code_ready;
+logic code_done;
+logic [3:0] code_len;
+logic [7:0] code_data;
+logic two_pins;
+logic [7:0] code_two;
+logic code_mark;
+logic code_halt;
 
 host_fifo #(
 	.depth(host_depth),
@@ -131,18 +145,20 @@ line_codec codec (
 	.listen(listen),
 	.line_free(line_free),
 	.in_frame(in_frame),
-	.frame_mark(frame_mark),
-	.halt(halt),
+	.frame_mark(code_mark),
+	.halt(code_halt),
 	.tx_cancel(tx_cancel),
-	.tx_valid(send_valid),
-	.tx_len(send_len),
-	.tx_data(send_data),
-	.tx_ready(send_ready),
-	.tx_done(tx_done),
-	.view(view),
-	.tick(tick),
+	.tx_valid(code_valid),
+	.tx_len(code_len),
+	.tx_data(code_data),
+	.two_pins(two_pins),
+	.tx_two(code_two),
+	.tx_ready(code_ready),
+	.tx_done(code_done),
+	.view(level_view),
+	.tick(level_tick),
 	.end_tick(end_tick),
-	.code_error(code_error),
+	.code_error(level_error),
 	.strict_tx(strict_tx),
 	.tx_mismatch(tx_mismatch),
 	.i2c_target(i2c_target),
@@ -155,6 +171,44 @@ line_codec codec (
 	.clock_out(clock_out),
 	.clock_oe(clock_oe),
 	.select_out(select_out)
+);
+
+symbol_coder symbols (
+	.clk(clk),
+	.rst_n(rst_n),
+	.cfg_we(sym_we),
+	.cfg_sel(sym_sel),
+	.cfg_one(cfg_main_cycles[7:0]),
+	.cfg_two(cfg_cycles),
+	.cfg_three(cfg_compare),
+	.generating(clock_config[31:30] == 2'd2),
+	.in_frame(in_frame),
+	.line_free(line_free),
+	.cancel(tx_cancel),
+	.mark_in(frame_mark),
+	.halt_in(halt),
+	.send_valid(send_valid),
+	.send_len(send_len),
+	.send_data(send_data),
+	.send_ready(send_ready),
+	.send_done(tx_done),
+	.mark_out(code_mark),
+	.halt_out(code_halt),
+	.tx_valid(code_valid),
+	.tx_len(code_len),
+	.tx_data(code_data),
+	.two_pins(two_pins),
+	.tx_two(code_two),
+	.tx_ready(code_ready),
+	.tx_done(code_done),
+	.pin_two(line_config[2:0]),
+	.pin(line_config[10:8]),
+	.level_view(level_view),
+	.level_tick(level_tick),
+	.level_error(level_error),
+	.view(view),
+	.tick(tick),
+	.code_error(code_error)
 );
 
 frame_chain #(

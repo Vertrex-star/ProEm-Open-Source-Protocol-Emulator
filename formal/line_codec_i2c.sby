@@ -1,0 +1,40 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 70
+
+[engines]
+smtbmc yices
+
+[script]
+read -formal line_codec.sv line_codec_i2c_formal.sv
+prep -top line_codec_i2c_formal
+flatten
+connect -set peek_state dut.state
+connect -set peek_count dut.txCount
+connect -set peek_shift dut.shiftData
+connect -set peek_left dut.shiftLeft
+connect -set peek_next dut.nextData
+connect -set peek_nextlen dut.nextLen
+connect -set peek_nextvalid dut.nextValid
+connect -set peek_send dut.sendBit
+connect -set peek_stuffing dut.stuffing
+connect -set peek_phase dut.phaseB
+connect -set peek_packet dut.packetActive
+connect -set peek_end dut.endPending
+connect -set peek_hold dut.holdLevel
+connect -set peek_drop dut.dropCount
+connect -set peek_tick dut.genTick
+connect -set peek_busy dut.i2cBusy
+connect -set peek_step dut.step
+opt -fast
+setundef -anyseq
+
+[files]
+../src/core/line_codec.sv
+line_codec_i2c_formal.sv

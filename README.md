@@ -25,9 +25,9 @@ Many design choices at the time were made assuming that contestants would have 6
 
 This architecture deviates quite significantly from the reference design provided by Jane Street, the PIO of the RP2040. The RP2040's PIO is impressive, but since communication standards are repetitive and ultimately boil down to a HEADER, MAIN and END frame, I did not think a simplified CPU architecture was the best approach. On the PIO, a protocol is a program. One instruction can do several things at once (shift a bit, set a clock pin and wait), but line coding, bit stuffing and CRCs still have to be built from instructions or left to the CPU, within the few clocks of each bit, and the four state machines of each PIO block share a 32-instruction memory. I therefore took an FSM approach to the architecture, taking advantage of the repetitive nature of communication standards. The Control Unit only decodes instructions into settings for the blocks; there is no program counter and no instruction memory. The ISA consists of only 16 instructions. The area could be optimised further, but I have left about half of the core free, to give routing and timing enough margin for the chip to work when it is manufactured.
 
-An additional reason for this architecture is verification. The parts of a protocol that are easy to get wrong, such as line coding, bit stuffing, CRCs and timing, live in fixed blocks, and each of the chip's 18 blocks has a formal proof in SymbiYosys. For the line codec that includes the level of every bit it sends, every bit it decodes and every stuffed bit, for any data, on lines timed by the chip's own bit timer (UART, USB, CAN, Ethernet) and on lines with a clock wire (SPI and I2C, as controller and as target). A program only configures these blocks, so every protocol written for ProEm builds on that work rather than reimplementing it. On a bit-bang processor such as the RP2040's PIO, each protocol program is its own piece of software, and showing that the processor is correct says nothing about whether the program is. How the blocks join together, and whether a program's settings are right for a given protocol, are checked by tests rather than proofs, but adding a new protocol still means choosing new settings for blocks that are already verified, not writing and verifying new code.
+An additional reason for this architecture is verification. The parts of a protocol that are easy to get wrong, such as line coding, bit stuffing, CRCs and timing, live in fixed blocks, and each of the chip's 19 blocks has a formal proof in SymbiYosys. For the line codec that includes the level of every bit it sends, every bit it decodes and every stuffed bit, for any data, on lines timed by the chip's own bit timer (UART, USB, CAN, Ethernet) and on lines with a clock wire (SPI and I2C, as controller and as target). A program only configures these blocks, so every protocol written for ProEm builds on that work rather than reimplementing it. On a bit-bang processor such as the RP2040's PIO, each protocol program is its own piece of software, and showing that the processor is correct says nothing about whether the program is. How the blocks join together, and whether a program's settings are right for a given protocol, are checked by tests rather than proofs, but adding a new protocol still means choosing new settings for blocks that are already verified, not writing and verifying new code.
 
-The main limit on flexibility is that line codes are decoded and encoded by fixed hardware. When sending, a program can get around this by building another code from faster plain bits, as the WS2812 LED strip does with three bits per LED bit, at the cost of more data from the host. When receiving, a code that is not built in has to be sampled as plain bits and decoded by the host. I did attempt to devise a decoder and encoder architecture that would allow any encoding method to be programmed and processed, but this proved challenging, and I decided a better use of my limited time was to optimise the general architecture rather than introduce new failure points.
+Up to v0.7.6 the main limit on flexibility was that line codes were decoded and encoded by fixed hardware. My first attempts at an encoder and decoder that any code could be programmed into proved challenging. v0.8.0 solves it with two small tables per channel: one says which line levels each data bit is sent as, the other turns line levels back into bits. A program can load any code that fits the tables, with two line levels on one pin or up to four on a pair of pins, and a script works out the receiving table from the sending one. Voltages for three and four levels are made and read by parts outside the chip. Codes with more than four levels, more than two data wires, and large block codes such as 8b/10b are still out of reach.
 
 I have included Claude as a contributor to this repo because of the immense help it provided in debugging, improving and formalising the RTL blocks, connecting them all together, writing the documentation and helping me create a unique ISA. [Use of AI tools](#use-of-ai-tools) lists what it did.
 
@@ -83,10 +83,10 @@ What was counted, the sources, where PIO is the better tool, and four jobs side 
 | Reacting on chip | `BRANCH` rules change a frame's direction, or abort it, from a field just received or from the line not reading back what the chip drove |
 | CRC and reply on chip | Any CRC of 1 to 16 bits, checked on receive or appended on transmit; a fixed reply (USB ACK, CAN ACK slot) sent a set number of bits after a good or bad frame |
 | Long packets | `DATA` streams while a frame runs; fixed-timing lines report an underrun if the data runs out |
-| Logic | v0.7.5 layout (v0.7.6, which adds the forwarding block, also passes the `gds` workflow; its figures are still to be added): 26,926 cells after synthesis, 36,629 after place and route (50.1 % of the 8 × 4 core area) |
+| Logic | v0.7.5 layout (v0.7.6, which adds the forwarding block, passes the `gds` workflow on Tiny Tapeout's current `ttihp27a` flow; its figures are still to be added): 26,926 cells after synthesis, 36,629 after place and route (50.1 % of the 8 × 4 core area) |
 | Timing | v0.7.5 layout: met after routing at all three corners on CMOS5L, 3.91 ns setup slack at 1.08 V, 125 °C (up to 62 MHz); gate-level tests 9 of 9 on the routed netlist |
-| Verification | 18 blocks proven with SymbiYosys (FIFOs also at the chip's own depths; the line codec has a second proof of what it sends and decodes), mutation score 91.6 % (quad-SPI target: 115 of 115 behaviour-changing faults killed), Lean 4 proofs, 39 pin-level test groups run on both host links plus 10BASE-T transmit over quad SPI, gate-level tests |
-| Instruction set | ISA v0.7.6 (v0.7.2 instructions, deeper buffers, quad-SPI host link, 10BASE-T transmit, chain-to-chain forwarding), see [docs/protocol_emulator_isa.pdf](docs/protocol_emulator_isa.pdf) |
+| Verification | 19 blocks proven with SymbiYosys (FIFOs also at the chip's own depths; the line codec has five more, of what it sends and reads), mutation score 91.6 % (quad-SPI target: 115 of 115 behaviour-changing faults killed), Lean 4 proofs, 39 pin-level test groups run on both host links plus 10BASE-T transmit over quad SPI, gate-level tests |
+| Instruction set | ISA v0.8.0 (v0.7.6 plus programmable line codes), see [docs/protocol_emulator_isa.pdf](docs/protocol_emulator_isa.pdf) |
 
 ## How it works
 
@@ -240,6 +240,36 @@ gone out; from then on it frames each byte. There is no flow control on the line
 buffered, and then frames report overflow. `t_forward` tests this bridge, the overflow case, a
 UART to UART bridge and the off case on both host links; the ISA document has the details.
 
+### Example: a line code of your own (v0.8.0)
+
+A code is written as what the sender does: for each state and data bit, the line levels to send and the
+next state. The script checks it, works out the receiving table and makes the instructions.
+
+```python
+import proem_host as ph, proem_codes as pc
+WS2812 = {(0, 0): ("100", 0), (0, 1): ("110", 0)}        # a 0 is 100, a 1 is 110, always back to state 0
+link.send(ph.halt(0) + ph.clear(0) + pc.setup(0, WS2812, send=True) + ph.order(0, 1) + ph.line(0, 0, 0)
+          + ph.clock(0, ph.ASYNC, 20) + ph.out(0, 3) + ph.start(0, 0, 0, 0, 1) + ph.main(0, 24, 1))
+link.send(ph.data(0, 8, 0x00) + ph.data(0, 8, 0xFF) + ph.data(0, 8, 0x00) + ph.run(0, 2))   # green, red, blue
+```
+
+`CLOCK`'s divider is then the length of one line level, here 400 ns. `python3 host/proem_codes.py` lists the 27
+codes that come ready: Manchester in both senses, biphase mark, Miller, FM0, DShot, NEC and Sony infrared,
+1-Wire writes, ISO 15693 pulse position and more. The ISA document has the limits; the main one is 5 clocks per
+level on receive, so 5 Mbit/s for a code with two levels per bit.
+
+A code can also use two pins that change together, which gives four levels, written 0 to 3 (the data pin plus
+twice the pair pin). AMI, MLT-3, ARINC 429, 2B1Q, Wiegand and data-strobe come ready. 2B1Q puts two bits in
+each level:
+
+```python
+B2Q = {(0, 0): ("", 1), (0, 1): ("", 2),                 # the first bit is only remembered
+       (1, 0): ("0", 0), (1, 1): ("1", 0), (2, 0): ("3", 0), (2, 1): ("2", 0)}
+link.send(pc.setup(0, B2Q, send=True) + ph.line(0, 0, 0, pin_b=1) + ph.out(0, 3, pair=1))
+```
+
+The pins are still digital: two resistors make the four voltages, and receiving needs comparators.
+
 New to the toolchain? [docs/toolchain_guide.pdf](docs/toolchain_guide.pdf) explains YAML, the C++
 tests, cocotb, lint, coverage, sigrok, formal proofs, the ASIC flow, timing and Tiny Tapeout from
 the start. [docs/README.md](docs/README.md) lists every document.
@@ -386,8 +416,8 @@ lines (I2C, USB) work on a single pad. A channel only drives its pads when `OUT`
 
 ![Layout](docs/images/layout_full.png)
 
-v0.7.6 has since passed the `gds` workflow too (layout, precheck and gate-level test, 13 and 14
-December); the figures and pictures here are still those of v0.7.5.
+v0.7.6 has since passed the `gds` workflow too: on 13 and 14 December with Tiny Tapeout's earlier
+actions, and again with the current `ttihp27a` ones. The figures and pictures here are still those of v0.7.5.
 
 The GDS file, pictures of the layout and a summary of space, power and performance are in [gds/](gds/README.md).
 
@@ -465,8 +495,9 @@ The challenge asks entrants to document AI use. ProEm's architecture is the auth
 * the SWD and JTAG programs, their tests and the host library functions for them;
 * 10BASE-T transmit at 50 MHz and the ARP example (v0.7.5), and chain-to-chain forwarding (v0.7.6): the RTL changes,
   the proof and the tests;
-* the proof of what the line codec sends and decodes, the assembler and its example programs, and the comparison with
+* the proofs of what the line codec sends and reads (timed lines, SPI, I2C and target), the assembler and its example programs, and the comparison with
   the PIO;
+* the programmable line codes (v0.8.0): the symbol coder, its proof and tests, and the script that makes the tables;
 * the demo video, drawn by scripts from simulated pin activity and the GDS file;
 * documentation: file headers, this README, and updates to the PDFs.
 * Fixing syntax errors in the code and doing the tedious instantation.
@@ -520,14 +551,15 @@ all of it over quad SPI.
 | `t_ethernet_tx` | 10BASE-T transmit at 50 MHz over quad SPI (v0.7.5): frames of 64 to 1,518 bytes read back by the other chain and by a software receiver at 0 and ±100 ppm, bit and edge timing (jitter at 8.0 and 8.5 bit times), the complement on the pair pin, TP_IDL, a link pulse between frames, and an ARP request on `uio[6]` answered with a reply built by the host |
 | `t_ws2812` | WS2812 LED strips: each LED bit sent as three 400 ns NRZ bits (100 or 110), decoded by pulse width with every high and low time checked against the datasheet; 1 and 3 LEDs on either link, 60 LEDs streamed over quad SPI; the line latches low |
 | `t_forward` | Chain-to-chain forwarding (v0.7.6): UART in, SPI out with no host relaying and host bytes mixed in; a fast UART into a slow SPI (in-order delivery, overflow reported once the buffers fill); UART to UART at twice the rate; forwarding off; both host links and both directions |
+| `t_symbol` | Programmable line codes (v0.8.0): 19 one-pin and 8 two-pin codes sent, compared level by level, read back, and read from a sender 1.5 % fast or slow; 100 random codes; 2B1Q decoded from the voltages two resistors would make; a WS2812 strip that measures pulses, a NEC remote's whole frame, a MIL-STD-1553 word; code errors, HALT, underrun and lost arbitration inside a symbol; CRC over a coded line; CLEAR; at 5, 8 and 40 clocks per level |
 
 ## Formal proofs
 
-Every one of the chip's eighteen RTL blocks is proven with [SymbiYosys](https://github.com/YosysHQ/sby),
+Every one of the chip's nineteen RTL blocks is proven with [SymbiYosys](https://github.com/YosysHQ/sby),
 for every possible input sequence and with no depth limit: the host FIFO, frame buffer, UART
 receiver and transmitter, quad-SPI target (v0.7.4), control unit (against a second decoder written from the ISA), return
 path, entry dispatcher, branch unit, CRC unit, line codec, start router, START, header, MAIN and
-END counters, the watchdog, and (v0.7.6) the forwarding block, in front of a real host FIFO. Each harness wraps the unchanged RTL with a small reference model,
+END counters, the watchdog, and (v0.7.6) the forwarding block, in front of a real host FIFO, and (v0.8.0) the symbol coder, for every possible table. Each harness wraps the unchanged RTL with a small reference model,
 mostly written from the ISA rather than the RTL; each proof also has a cover task showing its
 interesting cases are reachable, and mutation testing (`scripts/mutate.py`) checks that planted
 faults make the proofs fail. With the
@@ -538,13 +570,18 @@ bash scripts/formal.sh                # every prove and cover task, the FIFOs al
 FORMAL_DEEP=1 bash scripts/formal.sh  # adds the wider uart_rx ratios and the return_path line check
 ```
 
-The line codec has two proofs. One counts entries in and out; the other (`line_codec_data`) follows the
+The line codec has six proofs. One counts entries in and out; `line_codec_data` follows the
 data: every clock of every bit on the pads (NRZ, NRZI, USB pair, Manchester), stuff bits, and the end
 of packet, and in the other direction every decoded bit, dropped stuff bit and stuff error for any
 waveform. Its reference is the standards' own rule, that the bit after N equal bits is a stuff bit,
-rather than the codec's run counter. `python3 scripts/codec_faults.py` plants 29 faults in the codec,
-two of them real bugs fixed in v0.7.5; the proof catches all 29. It covers lines timed by the chip's
-bit timer; a generated or external clock (SPI, I2C) is covered by tests.
+rather than the codec's run counter. Three more cover the lines with a clock wire, from the other
+device's side: a device that samples on the SPI mode's edge gets the queued bits in order
+(`line_codec_spi`, all four modes); on a modelled I2C bus with any amount of clock stretching, SDA moves
+while SCL is high only to make the START, repeated START and STOP that were asked for
+(`line_codec_i2c`); and the same as a target, on someone else's clock (`line_codec_target`). The
+last (`line_codec_two`, v0.8.0) shows that the second pin of a two-pin line does exactly what the first would.
+`python3 scripts/codec_faults.py` plants 66 faults in the codec, two of them real bugs fixed in v0.7.5,
+and 41 in the symbol coder and the second pin; the proofs catch all 107.
 
 [formal/README.md](formal/README.md) lists what each proof covers, and
 [docs/verification_report.pdf](docs/verification_report.pdf) explains the method, the assumptions
@@ -577,8 +614,8 @@ bash scripts/docs.sh                     # rebuilds every PDF in docs/ (needs pd
 
 ## Status and limits
 
-All tests, on both host links, every formal proof and the cocotb suite (12 of 12) pass on
-v0.7.6. v0.7.5 places, routes and meets timing at every corner on 8 × 4 Tiny Tapeout tiles on the
+All tests, on both host links, every formal proof and the cocotb suite (13 of 13) pass on
+v0.8.0, which has not been through the `gds` workflow yet. v0.7.5 places, routes and meets timing at every corner on 8 × 4 Tiny Tapeout tiles on the
 CMOS5L template, with DRC and LVS clean and the cocotb suite passing on the routed netlist. v0.7.6,
 which adds the forwarding block, passed the `gds` workflow (layout, precheck and gate-level test) on 13
 and 14 December. Known limits
@@ -587,7 +624,7 @@ design reference; the main ones are the return link bandwidth on the UART pins (
 longer than about 120 bytes overflow, and say so; the quad-SPI link returns them whole), 10BASE-T transmit only over quad SPI and not yet tried on a network card, forwarding bridges with no flow control on the line (a fast source loses characters once about 64 are buffered), JTAG scans that need
 TDI and TDO in the same pass, and the instruction link rate when feeding fast fixed-timing lines. Every block has a formal proof. What the proofs do
 not cover is how the blocks join (the frame chain, the channel and the chip core), the line codec with
-a generated or external clock, and MAIN's acknowledge and wait-for-END modes; those are covered by
+a cancel part-way through a bit, and MAIN's acknowledge and wait-for-END modes; those are covered by
 simulation and sigrok (see the verification report). Still to
 do: a test on real hardware (including the quad-SPI link from the RP2040).
 

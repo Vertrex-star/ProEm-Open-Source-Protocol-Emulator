@@ -64,6 +64,8 @@ line_codec dut (
 	.tx_valid(tx_valid),
 	.tx_len(tx_len),
 	.tx_data(tx_data),
+	.two_pins(1'b0),
+	.tx_two(8'd0),
 	.tx_ready(tx_ready),
 	.tx_done(tx_done),
 	.view(view),

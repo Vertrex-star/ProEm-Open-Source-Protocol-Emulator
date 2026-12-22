@@ -1,0 +1,78 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 50
+
+[engines]
+smtbmc yices
+
+[script]
+read -formal line_codec.sv line_codec_two_formal.sv
+prep -top line_codec_two_formal
+flatten
+connect -set peek_both_state both.state
+connect -set peek_both_txCount both.txCount
+connect -set peek_both_step both.step
+connect -set peek_both_dropCount both.dropCount
+connect -set peek_both_nextValid both.nextValid
+connect -set peek_both_nextLen both.nextLen
+connect -set peek_both_shiftLeft both.shiftLeft
+connect -set peek_both_stuffing both.stuffing
+connect -set peek_both_phaseB both.phaseB
+connect -set peek_both_packetActive both.packetActive
+connect -set peek_both_endPending both.endPending
+connect -set peek_both_i2cBusy both.i2cBusy
+connect -set peek_both_prevClock both.prevClock
+connect -set peek_both_nextData both.nextData
+connect -set peek_both_shiftData both.shiftData
+connect -set peek_both_sendBit both.sendBit
+connect -set peek_both_holdLevel both.holdLevel
+connect -set peek_both_nextTwo both.nextTwo
+connect -set peek_both_shiftTwo both.shiftTwo
+connect -set peek_both_sendTwo both.sendTwo
+connect -set peek_both_holdTwo both.holdTwo
+connect -set peek_one_state one.state
+connect -set peek_one_txCount one.txCount
+connect -set peek_one_step one.step
+connect -set peek_one_dropCount one.dropCount
+connect -set peek_one_nextValid one.nextValid
+connect -set peek_one_nextLen one.nextLen
+connect -set peek_one_shiftLeft one.shiftLeft
+connect -set peek_one_stuffing one.stuffing
+connect -set peek_one_phaseB one.phaseB
+connect -set peek_one_packetActive one.packetActive
+connect -set peek_one_endPending one.endPending
+connect -set peek_one_i2cBusy one.i2cBusy
+connect -set peek_one_prevClock one.prevClock
+connect -set peek_one_nextData one.nextData
+connect -set peek_one_shiftData one.shiftData
+connect -set peek_one_sendBit one.sendBit
+connect -set peek_one_holdLevel one.holdLevel
+connect -set peek_first_state first.state
+connect -set peek_first_txCount first.txCount
+connect -set peek_first_step first.step
+connect -set peek_first_dropCount first.dropCount
+connect -set peek_first_nextValid first.nextValid
+connect -set peek_first_nextLen first.nextLen
+connect -set peek_first_shiftLeft first.shiftLeft
+connect -set peek_first_stuffing first.stuffing
+connect -set peek_first_phaseB first.phaseB
+connect -set peek_first_packetActive first.packetActive
+connect -set peek_first_endPending first.endPending
+connect -set peek_first_i2cBusy first.i2cBusy
+connect -set peek_first_prevClock first.prevClock
+connect -set peek_first_nextData first.nextData
+connect -set peek_first_shiftData first.shiftData
+connect -set peek_first_sendBit first.sendBit
+connect -set peek_first_holdLevel first.holdLevel
+opt -fast
+setundef -anyseq
+
+[files]
+../src/core/line_codec.sv
+line_codec_two_formal.sv

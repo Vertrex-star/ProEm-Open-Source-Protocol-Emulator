@@ -20,6 +20,7 @@ src/core/frame_chain/branch_unit.sv
 src/core/frame_chain/crc_unit.sv
 src/core/frame_chain/frame_chain.sv
 src/core/line_codec.sv
+src/core/symbol_coder.sv
 src/core/entry_dispatch.sv
 src/core/control_unit.sv
 src/core/forward_path.sv

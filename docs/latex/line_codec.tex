@@ -109,6 +109,7 @@ Port & Dir & Meaning \\
 \sig{tx\_mismatch} & out & The pad read back differently from what the codec drove (arbitration). \\
 \sig{i2c\_target}, \sig{i2c\_start}, \sig{i2c\_stop} & out & I\textsuperscript{2}C target mode is on; START or STOP seen on the bus. \\
 \sig{data\_out}, \sig{data\_oe} & out & Data output and its enable. \\
+\sig{two\_pins}, \sig{tx\_two} & in & Two-pin lines (v0.8.0): the pair pin sends its own bits, \sig{tx\_two}, moved together with the first pin's. Off otherwise. \\
 \sig{pair\_out}, \sig{pair\_oe} & out & Complement output (USB D$-$) and its enable. \\
 \sig{clock\_out}, \sig{clock\_oe} & out & Generated clock and its enable. \\
 \sig{select\_out} & out & Chip select, active from START until the last bit has gone. \\
