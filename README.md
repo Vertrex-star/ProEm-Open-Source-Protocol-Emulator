@@ -8,7 +8,7 @@ Target: IHP SG13CMOS5L 130 nm through [Tiny Tapeout](https://tinytapeout.com) (8
 Top module for Tiny Tapeout: `tt_um_vertrex_star_proem`.
 
 ## Video
-https://github.com/user-attachments/assets/6f9fe998-646e-4237-b08c-67e6ad70eb09
+https://github.com/user-attachments/assets/87b3a944-902d-4531-aed2-a483eea53e0d
 
 ## Design Choices
 
