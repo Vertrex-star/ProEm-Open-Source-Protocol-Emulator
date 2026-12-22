@@ -32,9 +32,6 @@ the rest use the ready-made programs in [docs/standards_guide.pdf](docs/standard
 JTAG was never designed in: it was added after the RTL was frozen, from existing instructions only
 (see [Adding a protocol after fabrication](#adding-a-protocol-after-fabrication)).
 
-## Video
-https://github.com/user-attachments/assets/b013ae5c-c646-470b-bea0-280e02f970d7
-
 | Area | Standards |
 | --- | --- |
 | Embedded and board level | **UART**, **SPI** (controller in all four modes, and target), 3-wire SPI, **I2C** (controller and target), SMBus/PMBus, SD card (SPI mode), MDIO |
