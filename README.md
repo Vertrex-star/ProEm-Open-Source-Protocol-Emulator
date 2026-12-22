@@ -7,6 +7,13 @@ bit per clock, with exact timing, and sends back what it received plus a status 
 Target: IHP SG13CMOS5L 130 nm through [Tiny Tapeout](https://tinytapeout.com) (8 × 4 tiles), 50 MHz.
 Top module for Tiny Tapeout: `tt_um_vertrex_star_proem`.
 
+## Contribution
+|Name                        | Affiliation               | E-mail                |
+|-----------------------------|---------------------------|-----------------------|
+| [Paul Vincent Bezzina](https://github.com/Vertrex-star) (lead)    | University College London | zceepvb@ucl.ac.uk     |
+| [Jeffery Chan](https://github.com/classikCherryWood) (co-author of the Jupyter notebook)  | University of Bristol     | qf26282@bristol.ac.uk |
+| [Junzhe Chen](https://github.com/Junzhe-Chen) (advisor)           | University of Bristol     | gm25424@bristol.ac.uk |
+
 ## Video
 https://github.com/user-attachments/assets/498f5bac-293c-458b-9984-0ccc85f73982
 
@@ -64,13 +71,6 @@ What was counted, the sources, where PIO is the better tool, and four jobs side 
 [docs/proem_vs_pio.pdf](docs/proem_vs_pio.pdf).
 
 ![Architecture](docs/images/protocol_emulator_architecture.png)
-## Contribution
-
-|Name                        | Affiliation               | E-mail                |
-|-----------------------------|---------------------------|-----------------------|
-| [Paul Vincent Bezzina](https://github.com/Vertrex-star) (lead)    | University College London | zceepvb@ucl.ac.uk     |
-| [Jeffery Chan](https://github.com/classikCherryWood) (co-author of the Jupyter notebook)  | University of Bristol     | qf26282@bristol.ac.uk |
-| [Junzhe Chen](https://github.com/Junzhe-Chen) (advisor)           | University of Bristol     | gm25424@bristol.ac.uk |
 
 ## At a glance
 
