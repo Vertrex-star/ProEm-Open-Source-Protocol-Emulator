@@ -15,7 +15,7 @@ Top module for Tiny Tapeout: `tt_um_vertrex_star_proem`.
 | [Junzhe Chen](https://github.com/Junzhe-Chen) (advisor)           | University of Bristol     | gm25424@bristol.ac.uk |
 
 ## Video
-https://github.com/user-attachments/assets/498f5bac-293c-458b-9984-0ccc85f73982
+https://github.com/user-attachments/assets/3bdbc528-d091-4936-810f-7067f472133b
 
 ## Design Choices
 
