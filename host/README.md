@@ -233,6 +233,26 @@ hardware. First, after the first 20 entries the host must keep up with the line,
 a line driver and magnetics to transmit, and a differential receiver (an RS-422 receiver or a
 comparator) and magnetics to receive. This has not been tried with a network card.
 
+## Line codes of your own (v0.8.0)
+
+`proem_codes.py` turns a line code into the chip's tables. A code is a dictionary: `{(state, bit): (levels, next state)}`, at
+most 8 states and 8 levels, starting in state 0. It works out the receiving table (at most 16 states) or says why it cannot.
+
+```python
+import proem_codes as pc
+pc.setup(0, "bmc", send=True)                                   # one of the 27 built-in codes
+MINE = {(0, 0): ("1100", 0), (0, 1): ("10", 0)}                 # or your own
+pc.setup(0, MINE, send=True, raw=1, tail="10")                  # first entry as raw levels, 10 after the last bit
+pc.setup(1, MINE, receive=True)                                 # START then looks for raw levels, the code starts right after
+```
+
+`python3 proem_codes.py` lists the built-in codes and `python3 proem_codes.py bmc` prints one as assembler lines
+(`SYMTX`, `SYMRX`, `SYMSET`). A level can be `0` to `3`: the data pin plus twice the pair pin, at most 4 per data bit, and then the receiving table
+has at most 8 states. Set `line(..., pin_b=)` and `out(..., pair=1)` with it; the ISA document shows how the two pins
+become three or four voltages. In assembler such rows end with the word `two` (`SYMTX 1 1 1 next=0 two`, `SYMSET send two`).
+Give `idle=0` or `idle=1` if the line can rest at that level before the first symbol. Three examples:
+`examples/ws2812_symbols.pasm`, `examples/nec_ir_tx.pasm` and `examples/isdn_2b1q_tx.pasm`.
+
 ## Forwarding: bridges without the host (v0.7.6)
 
 `out(ch, drive, ..., fwd=1)` sets `OUT` bit 0 on a chain: the data entries it receives go into the

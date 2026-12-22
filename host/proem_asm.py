@@ -111,7 +111,7 @@ def _order(ch, a):
 def _line(ch, a):
     code = a.choice(CODES, "line code")
     pin = a.key("pin", 0, 7)
-    other = a.key("pair_pin", 0, 7) if code == 2 else 0
+    other = a.key("pair_pin", 0, 7) if code == 2 else a.key("pair_pin", 0, 7, 0)
     stuff = a.key("stuff", 1, 15, 0)
     return ph.line(ch, code, pin, stuff, other, inv=a.flag("invert"), sany=a.flag("any"), boundary=a.flag("boundary"))
 
@@ -246,11 +246,51 @@ def _reply(ch, a):
     return ph.reply(ch, when, a.key("bits", 1, 16), pattern, a.key("gap", 0, 3, 0))
 
 
+def _level_word(word, what, two_pins):
+    if word == "none":
+        return ""
+    if two_pins and (len(word) > 4 or set(word) - set("0123")):
+        raise AsmError(f"{what} '{word}' is not 1 to 4 two-pin levels such as 1203, or none")
+    if not two_pins and (len(word) > 8 or set(word) - {"0", "1"}):
+        raise AsmError(f"{what} '{word}' is not 1 to 8 levels such as 110, or none (levels 2 and 3 need the word 'two')")
+    return word
+
+
+def _symtx(ch, a):
+    state = number(a.take("state"), 0, 7, "state")
+    bit = number(a.take("data bit"), 0, 1, "data bit")
+    levels, two = a.take("levels"), a.flag("two")
+    return ph.symtx(ch, state, bit, _level_word(levels, "levels", two), a.key("next", 0, 7), two)
+
+
+def _symrx(ch, a):
+    def cell(name):
+        if name not in a.keys:
+            raise AsmError(f"missing {name}=")
+        word = a.keys.pop(name)
+        if word == "error":
+            return 1, "", 0
+        nxt, _, bits = word.partition(":")
+        if len(bits) > 2 or set(bits) - {"0", "1"}:
+            raise AsmError(f"'{bits}' is not one or two data bits")
+        return 0, bits, number(nxt, 0, 15, "next state")
+    state = number(a.take("state"), 0, 15, "state")
+    return ph.symrx(ch, state, cell("low"), cell("high"))
+
+
+def _symset(ch, a):
+    if a.flag("off"):
+        return ph.symset(ch)
+    two = a.flag("two")
+    return ph.symset(ch, a.flag("send"), a.flag("receive"), a.flag("always"), a.key("raw", 0, 7, 0),
+                     _level_word(a.keys.pop("tail", "none"), "tail", two), two)
+
+
 MNEMONICS = {
     "NOP": lambda ch, a: [0x00], "ORDER": _order, "LINE": _line, "CLOCK": _clock, "OUT": _out, "START": _start, "HDR": _hdr,
     "MAIN": _main, "END": _end, "WDOG": _wdog, "RUN": _run, "HALT": lambda ch, a: ph.halt(ch),
     "CLEAR": lambda ch, a: ph.clear(ch), "LINK": _link, "DATA": _data, "BRANCH": _branch, "CRCA": _crc_a, "CRCB": _crc_b,
-    "REPLY": _reply,
+    "REPLY": _reply, "SYMTX": _symtx, "SYMRX": _symrx, "SYMSET": _symset,
 }
 
 

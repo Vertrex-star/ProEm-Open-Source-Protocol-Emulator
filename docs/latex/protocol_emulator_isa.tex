@@ -27,6 +27,7 @@
 \newcommand{\vsevenfour}{\textcolor{sevenc}{\textsf{\small v0.7.4}}}
 \newcommand{\vsevenfive}{\textcolor{sevenc}{\textsf{\small v0.7.5}}}
 \newcommand{\vsevensix}{\textcolor{sevenc}{\textsf{\small v0.7.6}}}
+\newcommand{\veight}{\textcolor{sevenc}{\textsf{\small v0.8}}}
 \newcommand{\sig}[1]{\texttt{#1}}
 \setlist{itemsep=2pt,topsep=4pt}
 \setlength{\parskip}{4pt}
@@ -35,12 +36,12 @@
 \pagestyle{fancy}
 \fancyhf{}
 \lhead{\small Paul Vincent Bezzina \textbar{} ProEm - Open Source Protocol Emulator}
-\rhead{\small ISA draft v0.7.6}
+\rhead{\small ISA draft v0.8.0}
 \cfoot{\small\thepage}
 
-\title{ProEm Instruction Set\\\large Draft v0.7.6}
+\title{ProEm Instruction Set\\\large Draft v0.8.0}
 \author{Paul Vincent Bezzina}
-\date{21 December 2026}
+\date{22 December 2026}
 
 \begin{document}
 \maketitle
@@ -123,7 +124,7 @@ Every instruction starts with one byte: a 4-bit opcode and a 4-bit index. Operan
 \texttt{0xC} & \sig{DATA}  & 1 & Host entry, \sig{N} = length $-$ 1 \new & -- \\
 \texttt{0xD} & \sig{OUT}   & 1 & Output drive, I\textsuperscript{2}C conditions, end of packet \new & -- \\
 \texttt{0xE} & \sig{LINK}  & 2 & Return link divider (global) \new & -- \\
-\texttt{0xF} & \sig{BRANCH} & 3 & \sig{N} = 0, 1: branch rule \vfive; 2, 3: CRC; 4: reply \vsix & 8, 9, 10, 11, 7 \\
+\texttt{0xF} & \sig{BRANCH} & 3 & \sig{N} = 0, 1: rule; 2--4: CRC, reply \vsix; 5--7: line codes \veight & 7--11 \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -428,7 +429,7 @@ Every input pin passes through a two-flop synchroniser and one more register bef
 \texttt{010} & NRZI on a differential pair: J/K from \sig{PIN\_A}, \sig{PIN\_B}; no bits while SE0 or SE1 & USB (\sig{PIN\_A} = D+, \sig{PIN\_B} = D$-$) \\
 \texttt{011} & Manchester, IEEE 802.3: low-to-high mid-bit = 1, high-to-low = 0 & 10BASE-T \\
 \texttt{100} & Manchester, G.\,E.\ Thomas: the opposite convention & \\
-\texttt{101}--\texttt{111} & Reserved & \\
+\texttt{101}--\texttt{111} & Reserved; for other codes see section~\ref{sec:codes} \veight & \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -472,7 +473,7 @@ Every input pin passes through a two-flop synchroniser and one more register bef
 \end{center}
 
 \begin{itemize}
-\item \sig{EDGE}: \texttt{00} rising, \texttt{01} falling, \texttt{10} both. This covers the SPI modes: sample on one edge; the encoder changes the output on the other (SYNC) or at the start of each bit (GENERATE).
+\item \sig{EDGE}: \texttt{00} rising, \texttt{01} falling, \texttt{10} both. This covers the SPI modes: sample on one edge; the encoder changes the output on the other (SYNC) or at the start of each bit (GENERATE). For SPI modes 1 and 3 with a generated clock, use \sig{DRIVE} \texttt{11} (always): with \texttt{01} the last bit before a pause is released on the very edge the device samples it on.
 \item \sig{IDLE}: level of a generated clock between frames (SPI CPOL; 1 for I\textsuperscript{2}C SCL).
 \item A generated clock only runs while there is work: the TX sender has a bit waiting or a read block is waiting for one (\sig{listen}). It never runs past the data.
 \item \sig{ETK} selects \sig{end\_tick}: \texttt{00} same as \sig{tick}, \texttt{01} every system clock, \texttt{10} the decoder's mid-bit strobe (every bit time, including stuffed bits).
@@ -565,6 +566,200 @@ HOST\_FULL after the writing byte & 5 & Read it no earlier than this after the r
 \end{center}
 
 \paragraph{Throughput.} At SCK = clk/6 a byte crosses every 12 clocks in each direction; with 16 bytes per transaction and the CS\_n gaps, about 3.9\,Mbyte/s each way at 50\,MHz. The return link then carries about 1.9 million host entries a second, so a received 10BASE-T frame of any length (one byte every 40 clocks) comes back whole with SCK at clk/8 or faster; tested up to 1518 bytes. Slower SCK still returns a frame that fits the 64-entry buffer, and reports the overflow of a longer one. In the other direction one \sig{DATA} entry costs 24 clocks, so a fixed-timing transmit line can be fed at up to about 16\,Mbit/s of payload without preloading.
+
+\section{Programmable line codes \veight}\label{sec:codes}
+
+\sig{LINE} offers the codes built into the line codec: plain, NRZI and Manchester. Any other code that fits can be loaded as a pair of small tables, with two line levels on one pin or up to four on two pins (section~\ref{sec:twopins}). The line codec then runs as plain NRZ, one bit per \emph{line level}, and a new block, \sig{symbol\_coder}, translates between levels and data bits. Everything else in this document (blocks, CRC, \sig{BRANCH}, forwarding) works on the data bits as before.
+
+\begin{itemize}
+\item \textbf{Sending.} A table of 8 states. In each state, a 0 and a 1 each say which line levels to send (0 to 8 of them) and the next state. A WS2812 LED needs one state: 0 is \texttt{100}, 1 is \texttt{110}.
+\item \textbf{Receiving.} A table of 16 states. In each state, a low and a high level each say the next state and, if a bit is now complete, its value; or that this level is a code error.
+\end{itemize}
+
+Only the sending table has to be designed. \sig{host/proem\_codes.py} works out the receiving table from it, checks that both fit, and makes the instructions; 27 codes come with it.
+
+Set \sig{LINE} \sig{CODE} = \texttt{000} with \sig{STUFF} = 0, and \sig{CLOCK} \sig{DIV} to the length of one \emph{level}. The tables belong to a chain. \sig{CLEAR} empties them and turns the codes off, and with the codes off the chip behaves exactly as v0.7.6. Load them, and change \sig{SYMSET}, only while no frame is running.
+
+\subsection{\sig{SYMTX}: one row of the sending table (\sig{BRANCH 5})}
+
+\begin{center}
+\begin{bytefield}[bitwidth=1.55em]{8}
+\bitheader{0-7}\\
+\begin{rightwordgroup}{byte 0}
+\bitbox{4}{\texttt{1111}} & \bitbox{1}{\sig{CH}} & \bitbox{3}{\texttt{101}}
+\end{rightwordgroup}\\
+\begin{rightwordgroup}{byte 1}
+\bitbox{3}{\sig{STATE}} & \bitbox{1}{\sig{BIT}} & \bitbox{4}{\sig{LEN}}
+\end{rightwordgroup}\\
+\begin{rightwordgroup}{byte 2}
+\bitbox{8}{\sig{LEVELS}}
+\end{rightwordgroup}\\
+\begin{rightwordgroup}{byte 3}
+\bitbox{5}{\texttt{00000}} & \bitbox{3}{\sig{NEXT}}
+\end{rightwordgroup}
+\end{bytefield}
+\end{center}
+
+In \sig{STATE}, a data bit equal to \sig{BIT} is sent as the lowest \sig{LEN} bits of \sig{LEVELS}, bit 0 first, and the state becomes \sig{NEXT}. On a two-pin line \sig{LEN} is 0 to 4 and each level takes two bits of \sig{LEVELS}. \sig{LEN} is 0 to 8; 9 or more raises \sig{cmd\_error} and changes nothing. A length of 0 sends nothing and only changes the state, so one symbol can carry several bits. Every frame starts in state 0.
+
+\subsection{\sig{SYMRX}: one state of the receiving table (\sig{BRANCH 6})}
+
+\begin{center}
+\begin{bytefield}[bitwidth=1.55em]{8}
+\bitheader{0-7}\\
+\begin{rightwordgroup}{byte 0}
+\bitbox{4}{\texttt{1111}} & \bitbox{1}{\sig{CH}} & \bitbox{3}{\texttt{110}}
+\end{rightwordgroup}\\
+\begin{rightwordgroup}{byte 1}
+\bitbox{4}{\texttt{0000}} & \bitbox{4}{\sig{STATE}}
+\end{rightwordgroup}\\
+\begin{rightwordgroup}{byte 2 (low)}
+\bitbox{1}{\sig{ERR}} & \bitbox{3}{\sig{OUT}} & \bitbox{4}{\sig{NEXT}}
+\end{rightwordgroup}\\
+\begin{rightwordgroup}{byte 3 (high)}
+\bitbox{1}{\sig{ERR}} & \bitbox{3}{\sig{OUT}} & \bitbox{4}{\sig{NEXT}}
+\end{rightwordgroup}
+\end{bytefield}
+\end{center}
+
+\sig{OUT} (bits 6 to 4) is what this level completes:
+\begin{itemize}
+\item \texttt{000}: nothing yet.
+\item \texttt{100}, \texttt{110}: a data bit, 0 or 1. The chain gets it one clock after the level was sampled.
+\item \texttt{$b$\,$a$\,1}: two data bits, first $a$ (bit 5), then $b$ (bit 6) two clocks later.
+\end{itemize}
+
+ \sig{ERR} = 1 reports a code error: during a frame it aborts it with \sig{line\_error}, as a wrong stuff bit does.
+
+\subsection{\sig{SYMSET}: turning the codes on (\sig{BRANCH 7})}
+
+\begin{center}
+\begin{bytefield}[bitwidth=1.55em]{8}
+\bitheader{0-7}\\
+\begin{rightwordgroup}{byte 0}
+\bitbox{4}{\texttt{1111}} & \bitbox{1}{\sig{CH}} & \bitbox{3}{\texttt{111}}
+\end{rightwordgroup}\\
+\begin{rightwordgroup}{byte 1}
+\bitbox{1}{\sig{TX}} & \bitbox{1}{\sig{RX}} & \bitbox{1}{\sig{ALW}} & \bitbox{1}{\sig{TWO}} & \bitbox{4}{\sig{TAIL}}
+\end{rightwordgroup}\\
+\begin{rightwordgroup}{byte 2}
+\bitbox{8}{\sig{TAIL LEVELS}}
+\end{rightwordgroup}\\
+\begin{rightwordgroup}{byte 3}
+\bitbox{5}{\texttt{00000}} & \bitbox{3}{\sig{RAW}}
+\end{rightwordgroup}
+\end{bytefield}
+\end{center}
+
+\begin{itemize}
+\item \sig{TX}, \sig{RX}: use the sending and the receiving table.
+\item \sig{RAW} = $n$: the first $n$ entries of each sent frame (\sig{START} with \sig{CYC} above 0, then each header, then \sig{DATA} entries) are line levels, not data bits. This is for openings that no data could make: the 9\,ms mark of an infrared remote, or MIL-STD-1553's sync.
+\item \sig{TAIL}: how many of the \sig{TAIL LEVELS} (0 to 8, bit 0 first) follow the last bit of a sent frame, for a stop pulse. End the tail on the idle level: the last level before idle otherwise lasts one or two clocks too long. 9 or more raises \sig{cmd\_error}.
+\item \sig{ALW} = 0: until \sig{START} has matched, the chain sees the line levels themselves, so \sig{START} looks for a pattern of up to 8 levels; the receiving table starts in state 0 on the very next level. That settles where the first symbol begins. \sig{ALW} = 1: the table runs all the time and \sig{START} matches data bits, for codes that find their own place, such as biphase mark.
+\item \sig{TWO} = 1: the line is two pins (below).
+\end{itemize}
+
+\subsection{Two pins: three and four levels}\label{sec:twopins}
+
+The chip's pins are digital, so a third or fourth voltage has to be made outside it. With \sig{TWO} set, a level is the state of two pins that change on the same clock: the data pin (\sig{LINE} \sig{PIN A}) and the pair pin (\sig{PIN B}). Its number is the data pin plus twice the pair pin.
+
+\begin{center}
+\begin{tabular}{@{}cccll@{}}
+\toprule
+Level & Data pin & Pair pin & Two resistors & Transformer or line driver \\
+\midrule
+0 & 0 & 0 & 0\,V & zero \\
+1 & 1 & 0 & 1.1\,V & $+$ \\
+2 & 0 & 1 & 2.2\,V & $-$ \\
+3 & 1 & 1 & 3.3\,V & zero \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The voltages are for a resistor of $2R$ from the data pin and $R$ from the pair pin to the line, unloaded, at 3.3\,V. For a three-level code such as AMI, the two pins drive the two ends of a transformer winding or a driver's $+$ and $-$ inputs. Two-wire codes such as Wiegand and data-strobe use the pins as they are. To receive, something outside must turn the line back into two digital pins: a comparator each for $+$ and $-$, or a 2-bit converter for four levels. ProEm has no analogue input.
+
+\begin{itemize}
+\item \sig{SYMTX}: \sig{LEVELS} holds up to four levels of two bits, the first in bits 1 and 0, the data pin in the lower bit. \sig{LEN} counts levels, 0 to 4. The same holds for the tail in \sig{SYMSET}. Do not use 5 to 8.
+\item \sig{SYMRX}: the table is 8 states of four levels. State $s$ takes two instructions: \sig{STATE} = $2s$ for the levels with the pair pin low, $2s+1$ with it high. \sig{NEXT} is the state, 0 to 7.
+\item Raw entries are pairs of bits too, so an entry of 8 bits is four levels. Give raw entries even lengths.
+\item \sig{START} before the table runs (\sig{ALW} = 0) watches the data pin only, as does \sig{INV}. Choose an opening that can be told from that pin.
+\item \sig{OUT}: set \sig{PAIR}, and use push-pull (\sig{DRIVE} 01 or 11). Both pins idle at \sig{IDLE}. Open drain and the arbitration check are for one pin.
+\item The receiver re-centres on an edge of either pin, so the two may arrive a clock apart.
+\end{itemize}
+
+2B1Q, which ISDN's U interface uses, sends two bits as one of four levels:
+
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Instruction & Bytes & Job \\
+\midrule
+\sig{SYMTX} state 0, bit 0 & \texttt{F5 00 00 01} & First bit 0: send nothing, go to state 1 \\
+\sig{SYMTX} state 0, bit 1 & \texttt{F5 10 00 02} & First bit 1: go to state 2 \\
+\sig{SYMTX} state 1, bit 0 & \texttt{F5 21 00 00} & \texttt{00} is level 0 \\
+\sig{SYMTX} state 1, bit 1 & \texttt{F5 31 01 00} & \texttt{01} is level 1 \\
+\sig{SYMTX} state 2, bit 0 & \texttt{F5 41 03 00} & \texttt{10} is level 3 \\
+\sig{SYMTX} state 2, bit 1 & \texttt{F5 51 02 00} & \texttt{11} is level 2 \\
+\sig{SYMRX} pair pin low & \texttt{F6 00 10 50} & Level 0 is \texttt{00}, level 1 is \texttt{01} \\
+\sig{SYMRX} pair pin high & \texttt{F6 01 70 30} & Level 2 is \texttt{11}, level 3 is \texttt{10} \\
+\sig{SYMSET} & \texttt{F7 D0 00 00} & Two pins, send and receive \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Rules}
+
+\begin{itemize}
+\item A level needs at least 5 clocks on receive (10 million levels a second at 50\,MHz), so a code with two levels per bit reaches 5\,Mbit/s, and one with two bits per level 20\,Mbit/s. 10BASE-T keeps the built-in Manchester code.
+\item The receiver re-centres on every edge, as for NRZ. A code that can hold one level for long (return to zero, NRZI without stuffing) drifts apart from its sender in the meantime.
+\item While the chain sends, its receiving table waits in state 0. Receiving with a generated clock (\sig{CLOCK} GENERATE) ignores the table.
+\item \sig{END} watches the raw pins, as always, so its pattern is in levels.
+\item The gap before a \sig{REPLY} counts levels.
+\item The read-back check for arbitration compares each level in its middle and needs levels of 8 clocks or more.
+\end{itemize}
+
+\subsection{Examples}
+
+A WS2812 strip, 3 entries per LED (\sig{host/examples/ws2812\_symbols.pasm}):
+
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Instruction & Bytes & Job \\
+\midrule
+\sig{SYMTX} state 0, bit 0 & \texttt{F5 03 01 00} & A 0 is \texttt{100} \\
+\sig{SYMTX} state 0, bit 1 & \texttt{F5 13 03 00} & A 1 is \texttt{110} \\
+\sig{SYMSET} & \texttt{F7 80 00 00} & Send with the table \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+With \sig{CLOCK} \sig{DIV} = 20 each level is 400\,ns. The earlier program without tables sends each LED bit as three data bits, 9 entries per LED.
+
+Biphase mark (S/PDIF, USB-C power delivery) needs two states, because the levels depend on where the line was: state 0 sends \texttt{11} for a 0 and \texttt{10} for a 1; state 1 sends \texttt{00} and \texttt{01}. A 0 always moves to the other state and a 1 stays.
+
+\subsection{Codes that come with \sig{proem\_codes.py}}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+\toprule
+Kind & Codes (all tested at the pins, out and back, and from a sender 1.5\,\% fast or slow) \\
+\midrule
+Biphase & Manchester in both senses, differential Manchester, biphase mark, FM0, coded mark inversion \\
+Delay & Miller (MFM), modified Miller (ISO 14443-A) \\
+Level & NRZI in both senses, return to zero \\
+Pulse width & WS2812, DShot, Sony infrared, DCC, 1-Wire write slots \\
+Pulse distance and position & NEC infrared, RFID pulse interval, 1 of 4 pulse position (ISO 15693) \\
+Three levels & AMI, pseudo-ternary (ISDN S/T), ARINC 429, MLT-3, duobinary \\
+Four levels & 2B1Q, the same as PAM4 with Gray coding \\
+Two wires & Wiegand, data-strobe (SpaceWire, FireWire) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+These are the line codes only. A full protocol on top of one, its framing and its electrical side, is a program like any other and has been tested only where this document says so: WS2812, a NEC remote's frame and a MIL-STD-1553 word.
+
+\textbf{Out of reach:} more than four levels (PAM5 in gigabit Ethernet), more than two data wires, and codes that need more states than the tables have: 4B5B and 8b/10b, and the zero substitution of real T1 and E1 lines (B8ZS, HDB3), so AMI here is the plain code. MLT-3 is the code of 100BASE-TX, not its 125 million levels a second.
 
 \section{END pair compare}\label{sec:pair}
 
@@ -854,6 +1049,10 @@ A lost arbitration stops the chip driving within the same bit and reports \textt
 
 \section{Version history}\label{sec:history}
 
+\subsection{v0.8.0 (22 December): programmable line codes}
+
+\sig{BRANCH} with \sig{N} = 5, 6 and 7, which used to raise \sig{cmd\_error}, are now \sig{SYMTX}, \sig{SYMRX} and \sig{SYMSET} (section~\ref{sec:codes}). They load a table-driven encoder and decoder, for codes of two levels on one pin or up to four on two pins, that sits between the line codec and the frame chain, in a new block, \sig{symbol\_coder}. The line codec gains a second output stream for two-pin lines; everything it did before is unchanged. With the codes off, the state after reset and \sig{CLEAR}, the block is plain wiring, which its proof shows, so every program for v0.7.6 behaves as before unless it relied on those three encodings being refused. An invalid instruction for bring-up tests is now \texttt{F7 09 00 00}.
+
 \subsection{v0.7.6 (13 December): chain-to-chain forwarding}
 
 \sig{OUT} bit 0, reserved until now, is \sig{FWD} (section~\ref{sec:bridge}): a chain's received data goes into the other chain's host FIFO instead of to the host, so a protocol bridge such as UART to SPI runs without the host relaying each byte. A new block, \sig{forward\_path}, sits between each chain's received entries and the return path; with \sig{FWD} clear it is plain wiring, which its proof shows, so every earlier program behaves exactly as before. No other instruction or field changes.
@@ -965,7 +1164,7 @@ These remove the limits found while testing fifteen further standards. Every fie
 Feature & State & Note \\
 \midrule
 Frame chain, control unit, groups, \sig{RUN} modes, END pair, \sig{SR}, \sig{HALT}, \sig{CLEAR}, \sig{DATA} & In RTL, tested & 1,800 random programs at pin level plus the tests below \\
-Line codec: NRZ, NRZI pair, Manchester, stuffing, SYNC, ASYNC, GENERATE, RECOVER & In RTL, tested & UART, SPI in all four modes, I\textsuperscript{2}C, PS/2, 10BASE-T RX and \vsevenfive{} TX, Manchester TX, USB low speed RX and TX; formal proof of the codec's entry accounting and output enables \\
+Line codec: NRZ, NRZI pair, Manchester, stuffing, SYNC, ASYNC, GENERATE, RECOVER & In RTL, tested & UART, SPI in all four modes, I\textsuperscript{2}C, PS/2, 10BASE-T RX and \vsevenfive{} TX, Manchester TX, USB low speed RX and TX; formal proofs of what the codec sends and reads on timed lines, and as SPI and I\textsuperscript{2}C controller and target \\
 \sig{OUT}, \sig{LINK}, auto-baud, return link & In RTL, tested & Every test reads its results back over the return UART \\
 Quad-SPI host link \vsevenfour & In RTL, tested & Formal proof of the link target (every byte delivered, every result returned once, in order, with any CS\_n pattern); every test also run over quad SPI; SCK clk/6 to clk/40, CS\_n cut short at random, flow control, 1518-byte 10BASE-T frames; cocotb on the real pins \\
 \sig{BRANCH}, \sig{ANY}, I\textsuperscript{2}C target, streaming and underrun \vfive & In RTL, tested & I\textsuperscript{2}C target, full SWD host, JTAG host on both chains, CAN-style tests, 600 random branch programs, cocotb controller-to-target loopback \\

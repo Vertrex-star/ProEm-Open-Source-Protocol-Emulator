@@ -750,7 +750,7 @@ Covers do the same job in the other direction: each cover must be \emph{reached}
 
 \section{The ProEm proofs}
 
-Every one of the chip's eighteen blocks has one, and the line codec two. The six below were the first; the ten added in November (the UART receiver, the control unit, the return path, the entry dispatcher with the frame buffer, and every frame chain counter) the quad-SPI target of v0.7.4, the forwarding block of v0.7.6 and the line codec's data path are described in \file{formal/README.md} and in the verification report, together with the mutation testing that measures how much each proof catches. All are unbounded: most use PDR, and MAIN and the watchdog use k-induction with proved helper invariants. Most take a few seconds; the CRC unit and the UART receiver take a few minutes.
+Every one of the chip's nineteen blocks has one, and the line codec six. The six below were the first; the ten added in November (the UART receiver, the control unit, the return path, the entry dispatcher with the frame buffer, and every frame chain counter) the quad-SPI target of v0.7.4, the forwarding block of v0.7.6 and the line codec's data path are described in \file{formal/README.md} and in the verification report, together with the mutation testing that measures how much each proof catches. All are unbounded: most use PDR, and MAIN and the watchdog use k-induction with proved helper invariants. Most take a few seconds; the CRC unit and the UART receiver take a few minutes.
 
 \subsection{Host FIFO (\file{host\_fifo\_formal.sv})}
 Occupancy never exceeds the depth; \texttt{full} and \texttt{empty} match the count exactly; \texttt{flush} empties it; any value written comes out unchanged and in order. Covers: the FIFO fills; a tracked value travels the whole depth.
@@ -801,7 +801,7 @@ Covers: a cancel with two entries outstanding, a Manchester entry and an I\texts
 \item[Solver differences] If one engine is slow, try another: \texttt{abc pdr} for unbounded proofs, \texttt{smtbmc yices} for bounded proofs and covers.
 \end{description}
 
-Not yet proven, and checked by simulation instead: the UART receiver (the auto-baud measurement makes the state space large), the bit counters of the frame chain, the bit-level timing of the line codec, and the control unit.
+Still checked by simulation rather than proved: how the blocks join (the frame chain, the channel and the chip core), a cancel part-way through a bit, and MAIN's acknowledge and wait-for-END modes. The verification report keeps the full list.
 
 %=====================================================================
 \part{From RTL to chip}\label{part:asic}

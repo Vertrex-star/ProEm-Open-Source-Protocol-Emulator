@@ -313,7 +313,57 @@ def _branch(n, ops):
         return _crc_b(ops)
     if n == 4:
         return _reply(ops)
-    return f"N={n} (invalid, raises cmd_error)"
+    if n == 5:
+        return _symtx(ops)
+    if n == 6:
+        return _symrx(ops)
+    return _symset(ops)
+
+
+def _level_text(value, length):
+    return "".join(str(value >> i & 1) for i in range(length))
+
+
+def _two_pin_text(value, length):
+    return "".join(str(value >> (2 * i) & 3) for i in range(length))
+
+
+def _symtx(ops):
+    #   byte 1: STATE(7:5) BIT(4) LEN(3:0), byte 2: LEVELS, first one in bit 0, byte 3: NEXT(2:0)
+    length = ops[0] & 0xF
+    if length > 8:
+        return "SYMTX (invalid length, raises cmd_error)"
+    text = _level_text(ops[1], length)
+    if ops[1] >> length:        # bits beyond the length: only a two-pin line uses them
+        text = f"{_two_pin_text(ops[1], length)} on two pins"
+    elif length <= 4 and text != _two_pin_text(ops[1], length):
+        text += f" (on a two-pin line {_two_pin_text(ops[1], length)})"
+    return f"SYMTX state {ops[0] >> 5}: a {ops[0] >> 4 & 1} is sent as {text or 'nothing'}, next state {ops[2] & 7}"
+
+
+def _symrx(ops):
+    #   byte 1: STATE(3:0), bytes 2 and 3 for a low and a high level: ERR(7) OUT(6:4) NEXT(3:0)
+    def cell(b):
+        if b & 0x80:
+            return "code error" + (f", next state {b & 15}" if b & 15 else "")
+        if b & 0x10:
+            return f"data bits {b >> 5 & 1} {b >> 6 & 1}, next state {b & 15}"
+        return (f"data bit {b >> 5 & 1}, " if b & 0x40 else "") + f"next state {b & 15}"
+    return f"SYMRX state {ops[0] & 15}: low = {cell(ops[1])}; high = {cell(ops[2])}"
+
+
+def _symset(ops):
+    #   byte 1: TX(7) RX(6) ALWAYS(5) TWO(4) TAIL(3:0), byte 2: tail levels, byte 3: RAW(2:0)
+    length = ops[0] & 0xF
+    if length > 8:
+        return "SYMSET (invalid length, raises cmd_error)"
+    on = [w for w, bit in (("send", 0x80), ("receive", 0x40), ("always", 0x20), ("two pins", 0x10)) if ops[0] & bit]
+    text = "SYMSET " + (" + ".join(on) if on else "off")
+    if ops[2] & 7:
+        text += f", first {ops[2] & 7} entries raw"
+    if length:
+        text += f", tail {(_two_pin_text if ops[0] & 0x10 else _level_text)(ops[1], length)}"
+    return text
 
 
 def _branch_rule(n, ops):

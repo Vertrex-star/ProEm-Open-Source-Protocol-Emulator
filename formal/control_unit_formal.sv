@@ -58,6 +58,9 @@ logic [7:0] out_a;
 logic [7:0] out_b;
 logic [15:0] link_div;
 logic cmd_error;
+logic sym_we_a;
+logic sym_we_b;
+logic [1:0] sym_sel;
 
 control_unit dut (
 	.clk(clk),
@@ -102,6 +105,9 @@ control_unit dut (
 	.out_a(out_a),
 	.out_b(out_b),
 	.link_div(link_div),
+	.sym_we_a(sym_we_a),
+	.sym_we_b(sym_we_b),
+	.sym_sel(sym_sel),
 	.cmd_error(cmd_error)
 );
 
@@ -274,6 +280,7 @@ end
 // What the ISA says each instruction does, evaluated for the instruction being checked.
 logic expWrite;
 logic [3:0] expSel;
+logic expSym;
 logic expError;
 logic order;
 logic [3:0] cyc;
@@ -287,6 +294,7 @@ always_comb begin
 	expWrite = 1'b0;
 	expSel = '0;
 	expError = 1'b0;
+	expSym = 1'b0;
 	case (xOp)
 		4'h1: begin
 			// START: CYC 0 (condition) to 8.
@@ -320,7 +328,9 @@ always_comb begin
 		end
 		4'hF: begin
 			expWrite = (xN <= 3'd4);
-			expError = !expWrite;
+			// SYMTX (5), SYMRX (6) and SYMSET (7): the lengths in SYMTX and SYMSET are at most 8.
+			expSym = (xN == 3'd6) || ((xN == 3'd5 || xN == 3'd7) && x1[3:0] <= 4'd8);
+			expError = !expWrite && !expSym;
 			case (xN)
 				3'd0: expSel = 4'd8;
 				3'd1: expSel = 4'd9;
@@ -348,6 +358,8 @@ always_comb begin
 		assert (host_we_a == (done2 && xOp == 4'hC && !xCh));
 		assert (host_we_b == (done2 && xOp == 4'hC && xCh));
 		assert (cmd_error == (done2 && expError));
+		assert (sym_we_a == (done2 && expSym && !xCh));
+		assert (sym_we_b == (done2 && expSym && xCh));
 		// Global and per-chain settings.
 		assert (line_a == refLineA);
 		assert (line_b == refLineB);
@@ -411,7 +423,10 @@ always_comb begin
 					assert (host_wdata == {{1'b0, xN} + 4'd1, x1});
 				end
 				4'hF: begin
-					if (expWrite) begin
+					if (expSym) begin
+						assert (sym_sel == ((xN == 3'd5) ? 2'd0 : (xN == 3'd6) ? 2'd1 : 2'd2));
+					end
+					if (expWrite || expSym) begin
 						assert (cfg_main_cycles == {8'd0, x1});
 						assert (cfg_cycles == x2);
 						assert (cfg_compare == x3);
@@ -429,6 +444,7 @@ always_comb begin
 		cover (cfg_we_b && cfg_sel == 4'd15 && cfg_end_pattern == 16'hBEEF);
 		cover (host_we_a && host_wdata == 12'h8A5);
 		cover (cmd_error && xOp == 4'hF);
+		cover (sym_we_b && sym_sel == 2'd2);
 		cover (cmd_error && xOp == 4'h4 && x1[7:3] == 5'd17);
 		cover (clear_b && done2);
 	end

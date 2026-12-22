@@ -93,6 +93,9 @@ logic [7:0] byte_data;
 logic selSync;
 logic selStable;
 logic [1:0] selCount;
+logic sym_we_a;
+logic sym_we_b;
+logic [1:0] sym_sel;
 logic cmd_error;
 logic cfg_we_a;
 logic cfg_we_b;
@@ -247,6 +250,9 @@ control_unit control (
 	.out_a(out_a),
 	.out_b(out_b),
 	.link_div(link_div),
+	.sym_we_a(sym_we_a),
+	.sym_we_b(sym_we_b),
+	.sym_sel(sym_sel),
 	.cmd_error(cmd_error)
 );
 
@@ -286,6 +292,8 @@ emulator_channel #(
 	.line_config(line_a),
 	.clock_config(clock_a),
 	.out_config(out_a),
+	.sym_we(sym_we_a),
+	.sym_sel(sym_sel),
 	.host_ready(ch_ready_a),
 	.host_valid(host_valid_a),
 	.host_len(host_len_a),
@@ -337,6 +345,8 @@ emulator_channel #(
 	.line_config(line_b),
 	.clock_config(clock_b),
 	.out_config(out_b),
+	.sym_we(sym_we_b),
+	.sym_sel(sym_sel),
 	.host_ready(ch_ready_b),
 	.host_valid(host_valid_b),
 	.host_len(host_len_b),

@@ -56,6 +56,9 @@ module control_unit (
 	output logic [7:0] out_a,
 	output logic [7:0] out_b,
 	output logic [15:0] link_div,
+	output logic sym_we_a,
+	output logic sym_we_b,
+	output logic [1:0] sym_sel,
 	output logic cmd_error
 );
 
@@ -129,6 +132,9 @@ logic internal_clear_a;
 logic internal_clear_b;
 logic internal_host_we_a;
 logic internal_host_we_b;
+logic internal_sym_we_a;
+logic internal_sym_we_b;
+logic [1:0] internal_sym_sel;
 logic internal_cmd_error;
 
 typedef enum logic [1:0] {
@@ -152,10 +158,12 @@ end
 assign startMsb = chain ? msbB : msbA;
 assign startCycles = operands[19:16];
 assign startValue = (!startMsb && startCycles != 4'd0 && startCycles < 4'd8) ? (operands[7:0] << (4'd8 - startCycles)) : operands[7:0];
-// Field lengths outside the ISA's ranges (START CYC 0 to 8, HDR CYC 1 to 8, END LEN 1 to 16) are refused with cmd_error.
+// Field lengths outside the ISA's ranges (START CYC 0 to 8, HDR CYC 1 to 8, END LEN 1 to 16, SYMTX LEN and SYMSET TAIL 0 to 8)
+// are refused with cmd_error.
 assign lengthBad = ((opcode == OP_START) && (operands[19:16] > 4'd8))
 	|| ((opcode == OP_HDR) && ((operands[19:16] == 4'd0) || (operands[19:16] > 4'd8)))
-	|| ((opcode == OP_END) && ((operands[31:27] == 5'd0) || (operands[31:27] > 5'd16)));
+	|| ((opcode == OP_END) && ((operands[31:27] == 5'd0) || (operands[31:27] > 5'd16)))
+	|| ((opcode == OP_BRANCH) && (index == 3'd5 || index == 3'd7) && (operands[19:16] > 4'd8));
 assign chainWrite = !lengthBad && ((opcode == OP_START) || (opcode == OP_HDR && index != 3'd0 && index != 3'd7) || (opcode == OP_MAIN) || (opcode == OP_END) || (opcode == OP_WDOG) || (opcode == OP_ORDER) || (opcode == OP_BRANCH && index <= 3'd4));
 
 always_ff @(posedge clk or negedge rst_n) begin
@@ -186,6 +194,7 @@ always_ff @(posedge clk or negedge rst_n) begin
 		internal_out_a <= '0;
 		internal_out_b <= '0;
 		internal_link_div <= '0;
+		internal_sym_sel <= '0;
 		internal_we_a <= 1'b0;
 		internal_we_b <= 1'b0;
 		internal_capture <= 1'b0;
@@ -207,6 +216,8 @@ always_ff @(posedge clk or negedge rst_n) begin
 		internal_clear_b <= 1'b0;
 		internal_host_we_a <= 1'b0;
 		internal_host_we_b <= 1'b0;
+		internal_sym_we_a <= 1'b0;
+		internal_sym_we_b <= 1'b0;
 		internal_cmd_error <= 1'b0;
 	end else begin
 		internal_we_a <= 1'b0;
@@ -219,6 +230,8 @@ always_ff @(posedge clk or negedge rst_n) begin
 		internal_clear_b <= 1'b0;
 		internal_host_we_a <= 1'b0;
 		internal_host_we_b <= 1'b0;
+		internal_sym_we_a <= 1'b0;
+		internal_sym_we_b <= 1'b0;
 		internal_cmd_error <= 1'b0;
 
 		unique case (select)
@@ -368,9 +381,10 @@ always_ff @(posedge clk or negedge rst_n) begin
 						internal_main_cycles <= {8'd0, operands[23:16]};
 						internal_cycles <= operands[15:8];
 						internal_compare <= operands[7:0];
-						if (index > 3'd4) begin
-							internal_cmd_error <= 1'b1;
-						end
+						// BRANCH 5, 6 and 7 are SYMTX, SYMRX and SYMSET (v0.8): the symbol coder's tables and mode
+						internal_sym_sel <= index[1:0] - 2'd1;
+						internal_sym_we_a <= (index > 3'd4) && !lengthBad && !chain;
+						internal_sym_we_b <= (index > 3'd4) && !lengthBad && chain;
 					end
 					OP_NOP: begin
 					end
@@ -425,6 +439,9 @@ assign clock_b = internal_clock_b;
 assign out_a = internal_out_a;
 assign out_b = internal_out_b;
 assign link_div = internal_link_div;
+assign sym_we_a = internal_sym_we_a;
+assign sym_we_b = internal_sym_we_b;
+assign sym_sel = internal_sym_sel;
 assign cmd_error = internal_cmd_error;
 
 endmodule

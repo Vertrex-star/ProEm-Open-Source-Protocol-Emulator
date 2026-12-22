@@ -71,6 +71,40 @@ def data(ch, length, val):
     return [_op(0xC, ch, length - 1), val & 0xFF]
 
 
+def level_bits(text, two_pins=0):
+    """Line levels as text, first one first, to the byte the chip wants (first one in bit 0).
+
+    On a two-pin line a level is 0 to 3: 1 for the data pin high, plus 2 for the pair pin high.
+    """
+    return sum(int(c) << ((2 if two_pins else 1) * i) for i, c in enumerate(text))
+
+
+def symtx(ch, state, bit, levels, nxt, two_pins=0):
+    """SYMTX (v0.8): in this state a data bit is sent as these line levels ("110", at most 8, "" for none), then go to nxt.
+
+    two_pins: the levels are for a two-pin line, digits 0 to 3 and at most 4 of them.
+    """
+    return [_op(0xF, ch, 5), (state & 7) << 5 | (bit & 1) << 4 | len(levels), level_bits(levels, two_pins), nxt & 7]
+
+
+def symrx(ch, state, low, high):
+    """SYMRX (v0.8): what a low and a high level mean in this state, each (error, data bits as "", "0", "01"..., next state).
+
+    A two-pin line has 8 states of four levels: state s with the pair pin low is written as 2s here, with it high as 2s + 1.
+    """
+    def cell(row):
+        error, bits, nxt = row
+        out = {0: 0, 1: 4}.get(len(bits), 1) | sum(int(b) << (i + 1) for i, b in enumerate(bits))
+        return (1 if error else 0) << 7 | out << 4 | (nxt & 15)
+    return [_op(0xF, ch, 6), state & 15, cell(low), cell(high)]
+
+
+def symset(ch, send=0, receive=0, always=0, raw=0, tail="", two_pins=0):
+    """SYMSET (v0.8): turn the send and receive tables on. raw entries open a sent frame as levels, tail closes it."""
+    return [_op(0xF, ch, 7), (1 if send else 0) << 7 | (1 if receive else 0) << 6 | (1 if always else 0) << 5 | (1 if two_pins else 0) << 4 | len(tail),
+            level_bits(tail, two_pins), raw & 7]
+
+
 REPLY_OFF, REPLY_GOOD, REPLY_BAD, REPLY_ALWAYS = 0, 1, 2, 3
 CRC_FROM_START, CRC_FROM_MAIN = 0, 7
 

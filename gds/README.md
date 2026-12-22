@@ -16,9 +16,11 @@ This is the layout of ISA v0.7.5 on **8 x 4 tiles**, built by the `gds` GitHub w
 50 MHz. Timing is met at all three corners; routing, DRC, antenna and LVS are clean; and the
 cocotb suite passes 9 of 9 on the routed netlist. The chip has not been fabricated yet.
 
-v0.7.6 (chain-to-chain forwarding) has since passed the same workflow, on 13 and 14 December, with its
-precheck and gate-level test. Its figures and files are not in this folder yet. The workflow now uses
-Tiny Tapeout's `ttihp27a` actions (LibreLane 3.1.0rc1), so the next build may differ slightly.
+v0.7.6 (chain-to-chain forwarding) has since passed the same workflow, on 13 and 14 December, and again
+after the move to Tiny Tapeout's `ttihp27a` actions (LibreLane 3.1.0rc1). That flow needed one new
+setting in `src/config.json`: synthesis had used an I/O pad cell as an ordinary buffer, which cannot be
+placed inside a tile, so the pad cells are excluded (`EXTRA_EXCLUDED_CELLS`). The figures and files of
+v0.7.6 are not in this folder yet.
 
 v0.7.5 is v0.7.4 with one change in the line codec: the end of packet on a Manchester line, which
 makes 10BASE-T transmit at 50 MHz correct (see the README and the verification report). v0.7.4 was
@@ -92,13 +94,13 @@ build the GDS and run the precheck; a submission needs a passing GDS build.
 | --- | --- |
 | Required: UART, SPI, I2C | All three; SPI as controller and target; I2C as controller (with clock stretching) and as target |
 | Stretch: low-speed USB | Receive and transmit, with bit stuffing and end of packet |
-| Stretch: 10 Mbit Ethernet | Receive (Manchester decoded on chip); transmit is not supported at 50 MHz (a 10 Mb/s Manchester bit is 5 clocks, so its mid-bit edge falls between clocks) |
+| Stretch: 10 Mbit Ethernet | Receive (Manchester decoded on chip) and, from v0.7.5, transmit at 50 MHz: a bit is 5 clocks, split 40 and 60 ns, which is within 802.3's transmit jitter limit |
 | Extra | PS/2; full SWD host; JTAG on both channels (added after the RTL froze, from existing instructions); CAN-style arbitration; two channels at once; host link over the UART pins (auto-baud) or quad SPI |
-| Programmability | Frames described in instruction bytes, plus `BRANCH` rules that change a frame's direction or abort it from a received field or a read-back mismatch |
+| Programmability | Frames described in instruction bytes, plus chain-to-chain forwarding (v0.7.6) and `BRANCH` rules that change a frame's direction or abort it from a received field or a read-back mismatch |
 | Area | 8 x 4 tiles, as the updated rules allow; 50.1 % utilisation for v0.7.5 (49.7 % for v0.7.4, 32.4 % for v0.7.2; v0.7.1 fitted the original 6 x 4 at 43 %) |
 | Process: CMOS5L | Built on the CMOS5L template; the `gds` workflow uses the same flow |
 | Full RTL to GDS with timing closure | Done: v0.7.5 at 8 x 4 meets timing at every corner, with DRC, antenna and LVS clean and gate-level tests passing (v0.7.4 also passed the precheck) |
-| Verification | Pin-level tests for every standard, including 16 more in `t_standards` and SWD and JTAG against target models; 1,800 random programs; 600 random branch programs; cocotb on RTL and gate level; a second simulator (Verilator) with 98 % line coverage; sigrok decoding of the standards waveforms; seventeen formal proofs covering every block, with mutation testing of each |
+| Verification | Pin-level tests for every standard, including 16 more in `t_standards` and SWD and JTAG against target models; 1,800 random programs; 600 random branch programs; cocotb on RTL and gate level; a second simulator (Verilator) with 98 % line coverage; sigrok decoding of the standards waveforms; a formal proof of each of the 18 blocks, four more of the line codec's data (timed lines, SPI, I2C and target), and mutation testing |
 
 How it differs from the brief: the brief describes a tiny CPU running firmware. ProEm lets the
 host describe a frame (START, headers, MAIN, END), does line coding (NRZI, Manchester, bit
