@@ -47,8 +47,8 @@ System clock & 50\,MHz \\
 Channels & 2 independent protocol channels, A and B \\
 Host link & UART in (auto-baud), UART out (rate set by \sig{LINK}); or, chosen by a strap at reset (v0.7.4), quad SPI: 4 bits in and 4 out per SCK cycle, SCK up to clk/6 \\
 Standards verified & UART, SPI (controller in all four modes, and target), I\textsuperscript{2}C (controller and target), PS/2, 10BASE-T receive and transmit (v0.7.5), Manchester transmit, USB low speed receive and transmit with CRC and handshake, SWD-style acknowledge handling, CAN with bit stuffing, arbitration, CRC-15 and acknowledge, and 16 more in the \emph{Standards Programming Guide} (RS-485 to RC5 infrared) \\
-Logic & 26,926 cells after synthesis, 36,629 after place and route (50.1\,\% of the core), v0.7.5 layout; v0.7.6, which adds the forwarding block, also passes the \sig{gds} workflow, figures to follow \\
-Timing & met at all three corners after routing; 3.91\,ns setup slack at 1.08\,V, 125\,$^\circ$C (62\,MHz); gate-level tests 9 of 9 on the routed netlist \\
+Logic & 44,647 cells after synthesis, 53,814 after place and route (69.2\,\% of the core), v0.8.0 layout \\
+Timing & met at all three corners after routing; 7.72\,ns setup slack at 1.08\,V, 125\,$^\circ$C (81\,MHz); gate-level tests 13 of 13 on the routed netlist \\
 Instruction set & ISA v0.8.0 (separate document: \emph{ProEm Instruction Set}) \\
 \bottomrule
 \end{tabularx}
@@ -464,42 +464,42 @@ Flattened, as \sig{scripts/synth\_ihp.sh} does it at the slow corner, v0.7.4 is 
 
 \subsection{Place and route on Tiny Tapeout}
 
-From v0.7.2 the project uses 8 $\times$ 4 tiles (\sig{info.yaml}), the size the Jane Street challenge's updated rules allow (the original brief set 6 $\times$ 4). The current layout is v0.7.5, built by the \sig{gds} workflow on 11 December 2026 (commit \sig{fd85e61}) with the Tiny Tapeout CMOS5L flow and the IHP SG13CMOS5L PDK; the cocotb suite passes 9 of 9 on its routed netlist. The routed layouts of v0.7.4 (which passed the Tiny Tapeout precheck), v0.7.2 and v0.7.1 (6 $\times$ 4) are given for comparison.
+From v0.7.2 the project uses 8 $\times$ 4 tiles (\sig{info.yaml}), the size the Jane Street challenge's updated rules allow (the original brief set 6 $\times$ 4). The current layout is v0.8.0, built by the \sig{gds} workflow on 22 December 2026 (commit \sig{98812b2}) with Tiny Tapeout's \sig{ttihp27a} flow and the IHP SG13CMOS5L PDK; the cocotb suite passes 13 of 13 on its routed netlist. The routed layouts of v0.7.5, v0.7.4 (which passed the Tiny Tapeout precheck), v0.7.2 and v0.7.1 (6 $\times$ 4) are given for comparison.
 
 \begin{center}
-{\footnotesize
-\setlength{\tabcolsep}{4pt}
-\begin{tabular}{@{}lllll@{}}
+{\scriptsize
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{@{}llllll@{}}
 \toprule
- & 8 $\times$ 4, v0.7.5 & 8 $\times$ 4, v0.7.4 & 8 $\times$ 4, v0.7.2 & 6 $\times$ 4, v0.7.1 \\
+ & 8 $\times$ 4, v0.8.0 & 8 $\times$ 4, v0.7.5 & 8 $\times$ 4, v0.7.4 & 8 $\times$ 4, v0.7.2 & 6 $\times$ 4, v0.7.1 \\
 \midrule
-Die ($\mu$m) & 1724.16 $\times$ 710.64 & same & same & 1289.28 $\times$ 710.64 \\
-Core area & 1,208,170\,$\mu$m$^2$ & same & same & 902,417\,$\mu$m$^2$ \\
-Cells after synthesis & 26,926 & 26,699 & 19,417 & 18,969 (other count) \\
-Cells after P\&R (no fill) & 36,629 & 36,242 & 26,069 & 25,612 \\
-\quad flip-flops / repair / clock & 4,700 / 9,008 / 625 & 4,700 / 8,848 / 637 & 2,785 / 6,185 / 408 & 2,763 / 6,104 / 362 \\
-Utilisation & 50.1\,\% & 49.7\,\% & 32.4\,\% & 43\,\% \\
-Wire & 1.42\,m & 1.39\,m & 1.01\,m & 1.15\,m \\
-Routing and sign-off & \multicolumn{4}{l}{0 routing and antenna violations, DRC 0 errors, LVS clean, in all four} \\
+Die ($\mu$m) & 1724.16 $\times$ 710.64 & same & same & same & 1289.28 $\times$ 710.64 \\
+Core area & 1,208,170\,$\mu$m$^2$ & same & same & same & 902,417\,$\mu$m$^2$ \\
+Cells after synthesis & 44,647 & 26,926 & 26,699 & 19,417 & 18,969 (other count) \\
+Cells after P\&R (no fill) & 53,814 & 36,629 & 36,242 & 26,069 & 25,612 \\
+\quad flip-flops / repair / clock & 5,845 / 7,953 / 918 & 4,700 / 9,008 / 625 & 4,700 / 8,848 / 637 & 2,785 / 6,185 / 408 & 2,763 / 6,104 / 362 \\
+Utilisation & 69.2\,\% & 50.1\,\% & 49.7\,\% & 32.4\,\% & 43\,\% \\
+Wire & 2.35\,m & 1.42\,m & 1.39\,m & 1.01\,m & 1.15\,m \\
+Routing and sign-off & \multicolumn{5}{l}{0 routing and antenna violations, DRC 0 errors, LVS clean, in all five} \\
 \bottomrule
 \end{tabular}}
 \end{center}
 
-Timing and power of the routed 8 $\times$ 4 layout of v0.7.5, with extracted parasitics (v0.7.4 in brackets):
+Timing of the routed 8 $\times$ 4 layout of v0.8.0, with extracted parasitics (v0.7.5 in brackets). Power is 23.7\,mW, against 20.4\,mW at the typical corner for v0.7.5:
 
 \begin{center}
-\begin{tabular}{@{}lllll@{}}
+\begin{tabular}{@{}llll@{}}
 \toprule
-Corner & Setup slack & Hold slack & Highest clock & Power \\
+Corner & Setup slack & Hold slack & Highest clock \\
 \midrule
-Typical, 1.20\,V, 25\,$^\circ$C & 9.88\,ns (10.4) & 0.29\,ns (0.27) & 99\,MHz (104) & 20.4\,mW (20.5) \\
-Slow, 1.08\,V, 125\,$^\circ$C & 3.91\,ns (4.94) & 0.60\,ns (0.59) & 62\,MHz (66) & 16.1\,mW (16.1) \\
-Fast, 1.32\,V, $-$40\,$^\circ$C & 12.5\,ns (12.6) & 0.08\,ns (0.06) & 133\,MHz (135) & 25.2\,mW (25.2) \\
+Typical, 1.20\,V, 25\,$^\circ$C & 10.65\,ns (9.88) & 0.28\,ns (0.29) & 107\,MHz (99) \\
+Slow, 1.08\,V, 125\,$^\circ$C & 7.72\,ns (3.91) & 0.60\,ns (0.60) & 81\,MHz (62) \\
+Fast, 1.32\,V, $-$40\,$^\circ$C & 12.4\,ns (12.5) & 0.09\,ns (0.08) & 131\,MHz (133) \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-The flow also reports max-slew warnings on high-fanout nets (193 pins at the typical corner, 1,382 at the slow corner; v0.7.4: 175 and 1,117); timing analysis includes those transitions and is met at every corner. Power doubled from v0.7.2 to v0.7.4 because v0.7.3's deeper buffers add about 1,900 flip-flops and the clock tree to feed them; the figures are vectorless estimates. In v0.7.5 the worst slow-corner path runs from channel A's branch-rule registers to the END block's match window: 25 gates of logic, 23 buffers carrying the high-fanout rule signals (7.2\,ns of 16.9\,ns) and two hold-delay cells (1.3\,ns). None of that logic changed in v0.7.5, and the line codec's own paths, the new end-of-packet adder among them, have 8.0\,ns or more to spare; the 1\,ns lost against v0.7.4 comes from a different placement, which rearranges which high-fanout nets are long. v0.7.4's worst path ran from a protocol-pin register through channel B's line codec to the frame buffer's occupancy count.
+The flow also reports max-slew warnings on high-fanout nets (65 pins at the typical corner, 1,969 at the slow corner; v0.7.5: 193 and 1,382); timing analysis includes those transitions and is met at every corner. Power doubled from v0.7.2 to v0.7.4 because v0.7.3's deeper buffers add about 1,900 flip-flops and the clock tree to feed them; the figures are vectorless estimates. In v0.7.5 the worst slow-corner path runs from channel A's branch-rule registers to the END block's match window: 25 gates of logic, 23 buffers carrying the high-fanout rule signals (7.2\,ns of 16.9\,ns) and two hold-delay cells (1.3\,ns). None of that logic changed in v0.7.5, and the line codec's own paths, the new end-of-packet adder among them, have 8.0\,ns or more to spare; the 1\,ns lost against v0.7.4 comes from a different placement, which rearranges which high-fanout nets are long. v0.7.4's worst path ran from a protocol-pin register through channel B's line codec to the frame buffer's occupancy count.
 
 For comparison, timing and power of the routed 6 $\times$ 4 layout of v0.7.1, with extracted parasitics:
 
@@ -516,11 +516,11 @@ Fast, 1.32\,V, $-40\,^\circ$C & 12.35\,ns & 0.10\,ns & 131\,MHz & 12.7\,mW \\
 \end{tabular}
 \end{center}
 
-The CMOS5L flow only enforces timing at the typical corner, so \sig{src/config.json} adds three settings to make the slow corner pass as well: a 0.75\,ns limit on signal transitions, 3\,ns resizer setup margins, and a second setup repair after global routing. The first layout of v0.7.1 still missed the slow corner by 3.8\,ns, on paths ending in the CRC register and the frame buffer. Four RTL changes closed it without changing what the pins do, apart from the CRC and reply starting one clock later: the CRC input is registered; MAIN keeps the bits left in a register; the host FIFO head and the frame buffer's fill level are registered, and the buffer writes its memory one clock later with a bypass; and the CRC update picks its length once, after all 8 steps. The verification report gives the slack after each step. Most of the power is the clock reaching the flip-flops (2,763 in v0.7.1, 4,700 from v0.7.4).
+The CMOS5L flow only enforces timing at the typical corner, so \sig{src/config.json} adds three settings to make the slow corner pass as well: a 0.75\,ns limit on signal transitions, 3\,ns resizer setup margins, and a second setup repair after global routing. The first layout of v0.7.1 still missed the slow corner by 3.8\,ns, on paths ending in the CRC register and the frame buffer. Four RTL changes closed it without changing what the pins do, apart from the CRC and reply starting one clock later: the CRC input is registered; MAIN keeps the bits left in a register; the host FIFO head and the frame buffer's fill level are registered, and the buffer writes its memory one clock later with a bypass; and the CRC update picks its length once, after all 8 steps. The verification report gives the slack after each step. Most of the power is the clock reaching the flip-flops (2,763 in v0.7.1, 4,700 from v0.7.4, 5,845 in v0.8.0).
 
 \begin{center}
 \includegraphics[width=\linewidth]{../images/layout_full.png}\\[2pt]
-{\small Routed layout of v0.7.5, 8 $\times$ 4 tiles, routing metals only. Cells cover 50.1\,\% of the core; the rest is filler and decoupling cells.}
+{\small Routed layout of v0.8.0, 8 $\times$ 4 tiles, routing metals only. Cells cover 69.2\,\% of the core; the rest is filler and decoupling cells.}
 \end{center}
 
 \subsection{Pin map}
