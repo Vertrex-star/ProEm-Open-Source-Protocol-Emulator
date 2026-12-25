@@ -75,7 +75,7 @@ The two channels run at the same time. That is how the chip does SPI full duplex
 \begin{figure}[p]
 \centering
 \includegraphics[width=\linewidth,height=0.9\textheight,keepaspectratio]{../images/protocol_emulator_architecture.png}
-\caption{The whole chip. Channel A is shown in full; channel B is an identical copy.}
+\caption{The whole chip. Channel A is shown in full; channel B is an identical copy. Blue is what is received, red what is sent, black what is shared, and grey the settings. The dark cells show what is in use at one moment: one block of the frame chain, and one row of a line-code table. Not drawn: \sig{START} and \sig{END} also see the synchronised pins directly, and the handshakes between blocks.}
 \label{fig:arch}
 \end{figure}
 \end{landscape}
