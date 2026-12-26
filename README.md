@@ -19,25 +19,21 @@ https://github.com/user-attachments/assets/3bdbc528-d091-4936-810f-7067f472133b
 
 ## Design Choices
 
-The design was first conceptualised in late September and turned into a working prototype, in simulation, in early October. It has not yet run on an FPGA, as I do not have access to one, so its evidence is formal proofs, simulation at the pins and tests of the routed netlist.
+The design was first conceptualised in late September and turned into a working prototype, in simulation, in early October. It has not yet run on an FPGA, as I do not have access to one.
 
-This architecture deviates quite significantly from the reference design provided by Jane Street, the PIO of the RP2040. The PIO is impressive, but since communication standards are repetitive and ultimately boil down to a HEADER, MAIN and END frame, I did not think a simplified CPU architecture was the best approach. On the PIO, a protocol is a program, and line coding, bit stuffing and CRCs have to be built from instructions or left to the CPU. I therefore took an FSM approach. The Control Unit only decodes instructions into settings for the blocks; there is no program counter and no instruction memory, and the ISA consists of only 16 instructions.
+Many design choices at the time were made assuming that contestants would have 6x4 tiles rather than 8x4. Crucial design choices that had been a massive bottleneck have been updated to use the new chip area, notably the addition of a QSPI host link and deeper FIFO buffers to counter back pressure, particularly with the Ethernet protocol. Less crucial things have remained the same.
 
-An additional reason is verification. The parts of a protocol that are easy to get wrong, such as line coding, bit stuffing, CRCs and timing, live in fixed blocks, and each of the chip's 19 blocks has a formal proof in SymbiYosys. A program only configures these blocks, so every protocol written for ProEm builds on that work rather than reimplementing it. How the blocks join together, and whether a program's settings are right for a given protocol, are checked by tests rather than proofs.
+This architecture deviates quite significantly from the reference design provided by Jane Street, the PIO of the RP2040. The RP2040's PIO is impressive, but since communication standards are repetitive and ultimately boil down to a HEADER, MAIN and END frame, I did not think a simplified CPU architecture was the best approach. I therefore took an FSM approach to the architecture, taking advantage of the repetitive nature of communication standards. The Control Unit only decodes instructions into settings for the blocks; there is no program counter and no instruction memory. The ISA consists of only 16 instructions. The area could be optimised further, but I have left about 30 % of the core free, to give routing and timing enough margin.
 
-Up to v0.7.6 the main limit on flexibility was that line codes were handled by fixed hardware. v0.8.0 replaces that limit with two small tables per channel: one says which line levels each data bit is sent as, the other turns line levels back into bits. A program can load any code that fits the tables, with two line levels on one pin or up to four on a pair of pins.
+An additional reason for this architecture is verification. The parts of a protocol that are easy to get wrong, such as line coding, bit stuffing, CRCs and timing, live in fixed blocks, and each block has its own formal proof. Adding a new protocol means choosing new settings for blocks that are already verified, rather than writing and verifying new code. How the blocks join together, and whether the settings are right for a given protocol, are checked by tests rather than proofs.
 
-The design was made for 6x4 tiles. When 8x4 became available I used the space where the design was short: a QSPI host link, deeper FIFO buffers and the line-code tables. About 30 % of the core is left free, to give routing and timing enough margin.
+The main limit on flexibility used to be that line codes were encoded and decoded by fixed hardware. My first attempts at an encoder and decoder that any code could be programmed into proved challenging. v0.8.0 solves this for most simple line codes with two small tables per channel: one says which line levels each data bit is sent as, the other turns line levels back into bits. Larger codes, such as 8b/10b, are still out of reach.
 
 I have included Claude as a contributor to this repo because of the immense help it provided in debugging, improving and formalising the RTL blocks, connecting them all together, writing the documentation and helping me create a unique ISA. [Use of AI tools](#use-of-ai-tools) lists what it did.
-
-![Architecture](docs/images/protocol_emulator_architecture.png)
 
 ## Surprises
 
 **An LED strip is a frame too.** My assumption that every communication standard boils down to a HEADER, MAIN and END does have a few exceptions, so I decided to test one that did not fit it: the WS2812 LED strip. It has no start bit, address or header, and it hides each bit in the width of a pulse, so I did not expect it to work on an architecture built around frames. Yet it worked in simulation without changing any RTL, because underneath it is still a run of bits followed by a pause. It showed me that the frame idea reaches further than the serial standards I had in mind.
-
-The next three came from Claude, which worked on the later blocks:
 
 **JTAG gained a missing feature by accident.** It was first added after the RTL was frozen, but only as separate read and write scans, and this README used to say that doing both in one pass would need a hardware change. The line-code tables turned out to be that change. They were built for multi-level codes such as 2B1Q, yet the same feature sends TMS and TDI from one channel while the other reads TDO.
 
