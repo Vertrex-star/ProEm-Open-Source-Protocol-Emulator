@@ -15,7 +15,7 @@ Top module for Tiny Tapeout: `tt_um_vertrex_star_proem`.
 | [Junzhe Chen](https://github.com/Junzhe-Chen) (advisor)           | University of Bristol     | gm25424@bristol.ac.uk |
 
 ## Video
-https://github.com/user-attachments/assets/3bdbc528-d091-4936-810f-7067f472133b
+https://github.com/user-attachments/assets/a5079c9c-3733-41fc-8ee4-63e5abc7c4f2
 
 ## Design Choices
 
@@ -39,7 +39,7 @@ I have included Claude as a contributor to this repo because of the immense help
 
 **Four levels cost no extra table rows.** A second pin was expected to need bigger tables. Reading the same rows differently, as fewer states with more levels, was enough.
 
-**Avoiding a processor led back to a small piece of one.** Each line-code table is a state register that picks a row, and a row that gives an output and the next state. That is close to microcode, the way many classic CPUs were controlled inside.
+**Avoiding a processor led back to a small piece of one.** Each line-code table is a state register that picks a row, and a row that gives an output and the next state. That is close to microcode, the way many classical CPU architectures were controlled inside.
 
 ## 26 serial standards from one 16-instruction ISA
 
