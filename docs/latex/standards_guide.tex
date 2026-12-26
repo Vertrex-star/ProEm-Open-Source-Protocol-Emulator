@@ -746,7 +746,7 @@ C7 00  C7 00  C7 00  C7 00  C3 06    0,0, 31 zeros, 1,1,0
 
 \paragraph{Tested.} \sig{t\_jtag} against an IEEE 1149.1 TAP model that samples TMS and TDI on the rising edge of TCK and changes TDO on the falling edge: five TMS ones reach Test-Logic-Reset; IDCODE reads \texttt{4BA00477}; an IR scan selects a user register; a 32-bit DR write of \texttt{CAFEF00D} is read back; the read scan shifted in ones; BYPASS is a 1-bit register capturing 0. At TCK 250\,kHz, 1\,MHz, 5\,MHz and 6.25\,MHz.
 
-\paragraph{Limit.} A scan that both sends arbitrary TDI and captures TDO needs three streams at once; a channel pair has two. Read scans hold TDI at 1, which covers IDCODE, boundary-scan sampling and ARM's JTAG-DP (an all-ones DPACC scan is a read of RDBUFF, so the previous result comes back without side effects); writes are separate scans. Lifting the limit needs hardware: a second output stream on chain A's pair pin would let one chain send TMS and TDI together. JTAG also uses both channels, so nothing else can run at the same time.
+\paragraph{Limits and full scans.} The programs above send TDI or capture TDO, not both. Read scans hold TDI at 1, which covers IDCODE, boundary-scan sampling and ARM's JTAG-DP (an all-ones DPACC scan is a read of RDBUFF, so the previous result comes back without side effects); writes are separate scans. For any TDI with TDO captured in the same pass, a two-pin line code (v0.8.0) lets chain A send TMS on its data pin and TDI on its pair pin, one bit of each per TCK, while chain B reads TDO (\sig{sim/t\_jtag.cpp}, full scans). JTAG also uses both channels, so nothing else can run at the same time.
 
 \section{Limits found by the first round of tests, and the fixes}
 \begin{center}

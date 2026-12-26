@@ -19,5 +19,8 @@ Every document is a PDF here, built from its LaTeX source in [latex/](latex/) by
 | --- | --- |
 | `latex/` | The LaTeX source of every PDF |
 | `images/` | `protocol_emulator_architecture.png` (the whole chip) and `layout_full.png` (the routed layout); more layout pictures are in [../gds/](../gds/README.md) |
+| `using_the_chip.md` | Pin map, driving the chip from a host, worked examples, adding a protocol |
+| `testing.md` | Every test and proof, and how to run them |
+| `repository.md` | Where everything is, and the module hierarchy |
 | `diagram/` | `make_diagram.py`, which draws the architecture picture, and its fonts |
 | `architecture_datasheet.png` | A smaller copy of the architecture picture for `info.md`; Tiny Tapeout needs it next to `info.md` and limits image size |

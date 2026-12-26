@@ -188,3 +188,64 @@ Tapeout website shows projects.
    `ihp-sg13cmos5l/libs.tech/klayout/tech/` in the
    [IHP Open PDK](https://github.com/IHP-GmbH/IHP-Open-PDK).
 4. Press `*` to show the inside of every cell.
+
+## Every layout so far
+
+From v0.7.2 the project uses **8 × 4 tiles** (1724.16 × 710.64 µm, set in `info.yaml`). The
+current layout is v0.8.0, built by the `gds` workflow on 22 December 2026 (commit `98812b2`) with
+Tiny Tapeout's `ttihp27a` flow; the GDS, LEF and pictures are in this folder.
+
+| | 8 × 4, v0.8.0 (22 December) | 8 × 4, v0.7.5 (11 December) | 8 × 4, v0.7.4 (5 December) | 8 × 4, v0.7.2 (27 November) | 6 × 4, v0.7.1 (14 October) |
+| --- | --- | --- | --- | --- | --- |
+| Die | 1724.16 × 710.64 µm (1,225,260 µm²) | same | same | same | 1289.28 × 710.64 µm (916,214 µm²) |
+| Cells after synthesis | 44,647 | 26,926 (the flow's count) | 26,699 | 19,417 | 18,969 (a separate count, not like for like) |
+| Cells after place and route | 53,814, not counting fill | 36,629, not counting fill | 36,242 | 26,069 | 25,612 |
+| Utilisation | 69.2 % | 50.1 % | 49.7 % | 32.4 % | 43 % |
+| Setup slack at 50 MHz | 10.7 ns typical, 7.72 ns slow, 12.4 ns fast | 9.88 ns typical, 3.91 ns slow, 12.5 ns fast | 10.4, 4.94, 12.6 ns | 10.4, 4.76, 12.9 ns | 9.8, 3.8, 12.4 ns |
+| Hold slack | 0.28 ns typical, 0.60 ns slow, 0.09 ns fast | 0.29 ns typical, 0.60 ns slow, 0.08 ns fast | 0.27, 0.59, 0.06 ns | 0.26, 0.59, 0.07 ns | 0.29, 0.61, 0.10 ns |
+| Power at 50 MHz | 23.7 mW | 20.4 mW typical | 20.5 mW | 10.5 mW | 10.2 mW |
+| Routing | 0 DRC and antenna violations, 2.35 m of wire | 0 violations, 1.42 m | 0 violations, 1.39 m | 0 violations, 1.01 m | 0 violations, 1.15 m |
+| Sign-off | Magic DRC 0 errors, LVS clean, gate-level tests 13 of 13 | DRC and LVS clean, gate-level tests 9 of 9 | precheck passed | gate-level tests pass | same |
+
+The 8 × 4 die first gave the v0.7.2 logic a third more room than 6 × 4 (12 % less wire, slow-corner
+margin up from 3.84 to 4.76 ns); v0.7.3 and v0.7.4 then spent some of it on deeper buffers and the
+quad-SPI link without losing margin (4.94 ns). v0.7.5's layout has 3.91 ns: the worst path moved to
+the branch unit's rule registers, logic v0.7.5 did not touch, because placement differs from run
+to run. v0.8.0 has 7.72 ns, with a fifth more logic and Tiny Tapeout's newer flow. The slow-corner
+timing work of v0.7.1 (a registered CRC input, a faster CRC update, registered FIFO and buffer
+state, and setup repair after global routing in `src/config.json`) is kept, and is described in
+[docs/verification_report.pdf](../docs/verification_report.pdf).
+
+**v0.7.3: deeper buffers, and what they cost.** v0.7.2 used a third of the 8 × 4 area, so v0.7.3
+spends some of the rest where the design was short: the frame buffer goes from 16 to 64 entries
+and the host FIFO from 8 to 32, per channel. A 10BASE-T frame now comes back whole up to about
+120 bytes (32 before; a minimum-size 64-byte frame no longer overflows), a full-size 1,518-byte
+frame keeps 53 % of its bytes instead of about half, and a whole USB low-speed packet or a 256-bit
+JTAG scan fits in the host FIFO before `RUN`, so it can no longer underrun.
+
+| CMOS5L, slow corner (1.08 V, 125 °C), synthesis estimates | 16 / 8 (v0.7.2) | 32 / 16 | 64 / 32 (v0.7.3) |
+| --- | --- | --- | --- |
+| Cells after synthesis (`scripts/synth_ihp.sh` flow) | 18,174 | 20,320 | 24,557 |
+| Cell area | 310,031 µm² | 362,322 µm² | 467,386 µm² |
+| Utilisation after place and route | 32.4 % (measured) | about 38 % (estimate) | about 49 % estimated; 49.7 % measured in the v0.7.4 layout |
+| Worst register-to-register path, fanout buffered, no wires | 8.47 ns | not re-run | 8.89 ns |
+
+Making the buffers deeper also exposed a hidden limit: two counters in the frame chain that track
+entries in flight were 5 bits wide, enough for 16 entries but not 64. The NMEA 0183 transmit test
+caught it (32 queued entries overflowed the count and frames ran together); their width now
+follows the buffer depth.
+
+The buffers are built from flip-flops, and the only paths that grow are their read multiplexers
+(16 to 64 inputs) and the pointer decode that drives them. Both FIFOs already register their output
+(the frame buffer's `dout`, the host FIFO's head entry), so the longer multiplexer sits between two
+flip-flops and does not join the chain or codec paths that set the clock period: the worst path in
+the whole design moves by 0.4 ns (an earlier synthesis run gave 0.1 ns; ABC varies by about that much). Timed on their own (fanout buffered, no wires), the frame
+buffer's longest path grows from 2.5 to 2.9 ns and the host FIFO's from 2.7 to 3.3 ns, against a
+20 ns period. The v0.7.4 layout confirmed it: 4.94 ns of slow-corner slack after routing, against
+4.76 ns for v0.7.2. The fallbacks below were not needed. If it falls short:
+(1) let the flow's setup repair run again (it already runs after global routing), (2) split each read
+multiplexer into a registered first stage of 16 and a 4-way second stage, which costs one clock of
+read latency and needs the FIFO proofs re-run, or (3) move the frame buffers into an IHP SRAM macro,
+which the challenge allows. As expected there are more hold buffers (8,848 repair buffers against
+6,185) and a larger clock tree (about 1,900 more flip-flops); power came out higher than the 13 to
+15 mW estimated, at 20.5 mW typical (vectorless).
