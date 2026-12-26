@@ -318,7 +318,7 @@ def swd_write(ap, addr, value):
 # -----------------------------------------------------------------------------
 # JTAG host on both chains (tested in sim/t_jtag.cpp). Pins: TMS uio[0] (A data), TCK uio[2] (A clock), TDI uio[3]
 # (B data), TDO on uio[6]. Chain A clocks TMS; chain B, clocked by TCK, sends TDI (write scans) or reads TDO while
-# holding TDI at 1 (read scans). One scan cannot both send arbitrary TDI and capture TDO.
+# holding TDI at 1 (read scans). A full scan, any TDI with TDO captured, is in sim/t_jtag.cpp (v0.8.0, a two-pin line code).
 # -----------------------------------------------------------------------------
 def _bits_to_data(ch, bits):
     prog = []
