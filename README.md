@@ -31,6 +31,8 @@ The main limit on flexibility used to be that line codes were encoded and decode
 
 I have included Claude as a contributor to this repo because of the immense help it provided in debugging, improving and formalising the RTL blocks, connecting them all together, writing the documentation and helping me create a unique ISA. [Use of AI tools](#use-of-ai-tools) lists what it did.
 
+![Architecture](docs/images/protocol_emulator_architecture.png)
+
 ## Surprises
 
 **An LED strip is a frame too.** My assumption that every communication standard boils down to a HEADER, MAIN and END does have a few exceptions, so I decided to test one that did not fit it: the WS2812 LED strip. It has no start bit, address or header, and it hides each bit in the width of a pulse, so I did not expect it to work on an architecture built around frames. Yet it worked in simulation without changing any RTL, because underneath it is still a run of bits followed by a pause. It showed me that the frame idea reaches further than the serial standards I had in mind.
