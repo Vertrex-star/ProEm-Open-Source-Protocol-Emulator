@@ -14,6 +14,9 @@ Top module for Tiny Tapeout: `tt_um_vertrex_star_proem`.
 | [Jeffery Chan](https://github.com/classikCherryWood) (co-author of the Jupyter notebook)  | University of Bristol     | qf26282@bristol.ac.uk |
 | [Junzhe Chen](https://github.com/Junzhe-Chen) (advisor)           | University of Bristol     | gm25424@bristol.ac.uk |
 
+## Video
+https://github.com/user-attachments/assets/a5079c9c-3733-41fc-8ee4-63e5abc7c4f2
+
 ## IEEE SSCS Code-a-Chip, ISSCC 2027
 
 ProEm was also submitted to the IEEE Solid-State Circuits Society's Code-a-Chip competition for ISSCC 2027, as a [Jupyter notebook](notebook/ProEm_Code_a_Chip.ipynb) that runs in the browser ([open in Colab](https://colab.research.google.com/github/Vertrex-star/ProEm-Open-Source-Protocol-Emulator/blob/main/notebook/ProEm_Code_a_Chip.ipynb)). The competition is more academic than the Jane Street challenge, so Jeffery Chan and Junzhe Chen joined to help write the notebook for that audience. It starts from a question rather than from the hardware: can you trust your tester?
@@ -28,9 +31,6 @@ It was not selected for an award, but tied 13th out of 59 submissions, with full
 | **Total** | **10.67 / 12** |
 
 The reviewers liked the compact instruction set, the formal and cocotb verification, the randomised UART tests and the interactive playground. Their one criticism was that the application is niche.
-
-## Video
-https://github.com/user-attachments/assets/a5079c9c-3733-41fc-8ee4-63e5abc7c4f2
 
 ## Design Choices
 
